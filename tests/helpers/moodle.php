@@ -31,6 +31,7 @@ switch ($command) {
         break;
 
     case 'draft-itemid':
+        require_once($CFG->libdir . '/filelib.php');
         $USER = core_user::get_user_by_username('admin', '*', null, MUST_EXIST);
         echo file_get_unused_draft_itemid();
         break;
