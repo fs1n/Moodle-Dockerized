@@ -126,8 +126,8 @@ curl -fsS -L -b "$COOKIES" -c "$COOKIES" \
     "$BASE_URL/login/index.php" -o "$WORKDIR/loggedin.html" || fail "login request failed"
 grep -qiE 'logout\.php|log out' "$WORKDIR/loggedin.html" || fail "login page does not show a logout link"
 grep -q 'Site administration' "$WORKDIR/loggedin.html" || fail "logged-in page is not the admin page"
-curl -fsS -b "$COOKIES" "$BASE_URL/admin/index.php" -o "$WORKDIR/admin.html" || fail "admin page did not load"
-grep -q 'Site administration' "$WORKDIR/admin.html" || fail "admin page is not logged in as admin"
+curl -fsSL --max-redirs 5 -b "$COOKIES" -c "$COOKIES" "$BASE_URL/admin/index.php" -o "$WORKDIR/admin.html" || fail "admin page did not load"
+grep -q 'Site administration' "$WORKDIR/admin.html" || fail "admin page is not logged in as admin: $(grep -o '<title>[^<]*' "$WORKDIR/admin.html" | head -1)"
 
 SESSKEY="$(grep -oE '"sesskey":"[^"]+"' "$WORKDIR/loggedin.html" | head -1 | sed -E 's/.*:"([^"]+)"/\1/')"
 [ -n "$SESSKEY" ] || fail "could not read sesskey"
