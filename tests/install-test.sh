@@ -136,13 +136,13 @@ echo "==> Uploading a file through Moodle"
 head -c 65536 /dev/urandom > "$UPLOAD_FILE"
 
 moodle_helper() {
-    "${COMPOSE[@]}" exec -T -u www-data app php /tmp/moodle-test-helper.php "$@" 2>"$WORKDIR/helper.err" | tr -d '\r'
+    "${COMPOSE[@]}" exec -T -u www-data app php /tmp/moodle-test-helper.php "$@" 2>&1 | tr -d '\r'
 }
 
-REPO_ID="$(moodle_helper upload-repository)" || fail "upload repository lookup failed: $(cat "$WORKDIR/helper.err")"
+REPO_ID="$(moodle_helper upload-repository)" || fail "upload repository lookup failed: $REPO_ID"
 [ "${REPO_ID:-0}" -gt 0 ] || fail "no upload repository is enabled: $REPO_ID"
-USER_CONTEXT="$(moodle_helper user-context)" || fail "user context lookup failed: $(cat "$WORKDIR/helper.err")"
-DRAFT_ITEM="$(moodle_helper draft-itemid)" || fail "draft item lookup failed: $(cat "$WORKDIR/helper.err")"
+USER_CONTEXT="$(moodle_helper user-context)" || fail "user context lookup failed: $USER_CONTEXT"
+DRAFT_ITEM="$(moodle_helper draft-itemid)" || fail "draft item lookup failed: $DRAFT_ITEM"
 [ "${USER_CONTEXT:-0}" -gt 0 ] || fail "could not determine the admin user context: $USER_CONTEXT"
 [ "${DRAFT_ITEM:-0}" -gt 0 ] || fail "could not create a draft item id: $DRAFT_ITEM"
 
@@ -180,7 +180,7 @@ fi
 echo "==> Waiting for the container's own cron to run Moodle cron"
 EXECUTED_TASKS=0
 for _ in $(seq 1 90); do
-    EXECUTED_TASKS="$(moodle_helper scheduled-runtime "$INSTALL_EPOCH")" || fail "scheduled task lookup failed: $(cat "$WORKDIR/helper.err")"
+    EXECUTED_TASKS="$(moodle_helper scheduled-runtime "$INSTALL_EPOCH")" || fail "scheduled task lookup failed: $EXECUTED_TASKS"
     if [ "${EXECUTED_TASKS:-0}" -gt 0 ]; then
         break
     fi
