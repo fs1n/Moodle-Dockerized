@@ -99,6 +99,8 @@ if [ "$haveConfig" ]; then
   done
 fi
 
+# Run the command passed to the container. With no command this returns and
+# the supervisor below is started instead.
 exec "$@"
 
 cd /

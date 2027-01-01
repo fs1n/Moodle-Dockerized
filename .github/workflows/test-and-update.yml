@@ -5,33 +5,27 @@ on:
   workflow_dispatch:
     inputs:
       php_version:
-        description: 'PHP version to test (e.g., 8.4)'
+        description: 'PHP version to apply (for example 8.4). Leave empty for the latest PHP supported by the Moodle release.'
         required: false
-        default: '8.4'
+        default: ''
         type: string
       moodle_version:
-        description: 'Moodle version to test (e.g., 503)'
+        description: 'Moodle release code to apply (for example 503 for 5.3). Leave empty for the latest release.'
         required: false
-        default: '503'
+        default: ''
         type: string
       create_pr:
-        description: 'Create a pull request with the updated Dockerfile'
+        description: 'Create a pull request after the install test passed'
         required: false
         default: true
         type: boolean
 
+permissions:
+  contents: read
+
 jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
-    - name: Build the shipped image and install Moodle end to end
-      run: ./tests/install-test.sh
-
   phpunit:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
@@ -50,82 +44,63 @@ jobs:
     - name: Run PHPUnit tests
       run: ./vendor/bin/phpunit --configuration phpunit.xml
 
-  check-versions:
-    runs-on: ubuntu-latest
+  update:
     if: github.event_name == 'workflow_dispatch'
-    outputs:
-      latest_php: ${{ steps.check_php.outputs.latest }}
-      latest_moodle: ${{ steps.check_moodle.outputs.latest }}
-      current_php: ${{ steps.check_php.outputs.current }}
-      current_moodle: ${{ steps.check_moodle.outputs.current }}
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
-    - name: Check latest PHP version
-      id: check_php
-      run: |
-        LATEST_PHP=$(curl -s https://packages.sury.org/php/dists/trixie/main/binary-amd64/Packages | grep -E "Package: php[0-9]+\.[0-9]+-common" | sed 's/Package: php//' | sed 's/-common//' | sort -V | tail -1)
-        CURRENT_PHP="${{ inputs.php_version }}"
-        echo "latest=$LATEST_PHP" >> $GITHUB_OUTPUT
-        echo "current=$CURRENT_PHP" >> $GITHUB_OUTPUT
-        echo "Latest PHP version: $LATEST_PHP"
-        echo "Testing PHP version: $CURRENT_PHP"
-
-    - name: Check latest Moodle version
-      id: check_moodle
-      run: |
-        LATEST_MOODLE=$(curl -s https://download.moodle.org/releases/latest/ | grep -oP 'stable\K[0-9]+' | sort -n | tail -1)
-        CURRENT_MOODLE="${{ inputs.moodle_version }}"
-        echo "latest=$LATEST_MOODLE" >> $GITHUB_OUTPUT
-        echo "current=$CURRENT_MOODLE" >> $GITHUB_OUTPUT
-        echo "Latest Moodle version: $LATEST_MOODLE"
-        echo "Testing Moodle version: $CURRENT_MOODLE"
-
-  update-dockerfile:
     runs-on: ubuntu-latest
-    needs: [check-versions, build-and-test]
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.create_pr == true }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Update Dockerfile with new versions
+    - name: Apply the requested versions with the update script
+      env:
+        PHP_VERSION: ${{ inputs.php_version }}
+        MOODLE_VERSION: ${{ inputs.moodle_version }}
+      run: ./scripts/update-versions.sh update "$PHP_VERSION" "$MOODLE_VERSION"
+
+    - name: Read the updated versions
+      id: updated
       run: |
-        sed -i "s|php8\.[0-9]|php${{ inputs.php_version }}|g" Dockerfile
-        sed -i "s|/8\.[0-9]/|/${{ inputs.php_version }}/|g" Dockerfile
+        set -euo pipefail
+        php="$(grep -oE 'php[0-9]+\.[0-9]+' Dockerfile | head -n 1 | sed 's/^php//' || true)"
+        moodle="$(grep -oE 'stable[0-9]+' Dockerfile | head -n 1 | sed 's/^stable//' || true)"
+        if [ -z "$php" ] || [ -z "$moodle" ]; then
+          echo "Cannot read the updated versions from the Dockerfile" >&2
+          exit 1
+        fi
+        echo "php=${php}" >> "$GITHUB_OUTPUT"
+        echo "moodle=${moodle}" >> "$GITHUB_OUTPUT"
 
-        sed -i "s|stable[0-9]\+|stable${{ inputs.moodle_version }}|g" Dockerfile
-        sed -i "s|latest-[0-9]\+|latest-${{ inputs.moodle_version }}|g" Dockerfile
-
-        sed -i "s|php-fpm8\.[0-9]|php-fpm${{ inputs.php_version }}|g" docker/supervisor/supervisord.conf
-        sed -i "s|/etc/php/8\.[0-9]/|/etc/php/${{ inputs.php_version }}/|g" docker/supervisor/supervisord.conf
+    - name: Run the install test on the updated files
+      run: ./tests/install-test.sh
 
     - name: Create Pull Request
+      if: inputs.create_pr == true
       uses: peter-evans/create-pull-request@v5
       with:
         token: ${{ secrets.GITHUB_TOKEN }}
         commit-message: |
-          Update to PHP ${{ inputs.php_version }} and Moodle ${{ inputs.moodle_version }}
+          Update to PHP ${{ steps.updated.outputs.php }} and Moodle ${{ steps.updated.outputs.moodle }}
 
-          - Updated PHP version to ${{ inputs.php_version }}
-          - Updated Moodle version to ${{ inputs.moodle_version }}
-          - All tests passed successfully
-        title: "Update PHP ${{ inputs.php_version }} and Moodle ${{ inputs.moodle_version }}"
+          - Updated PHP version to ${{ steps.updated.outputs.php }}
+          - Updated Moodle version to ${{ steps.updated.outputs.moodle }}
+          - Install test passed on the updated files
+        title: "Update PHP ${{ steps.updated.outputs.php }} and Moodle ${{ steps.updated.outputs.moodle }}"
         body: |
           ## Version Update
 
           This PR updates the Docker image to use:
-          - **PHP Version**: ${{ inputs.php_version }}
-          - **Moodle Version**: ${{ inputs.moodle_version }}
+          - **PHP Version**: ${{ steps.updated.outputs.php }}
+          - **Moodle Version**: ${{ steps.updated.outputs.moodle }}
 
           ## Test Results
-          ✅ Docker build successful
-          ✅ Moodle installed and served through nginx
-          ✅ PHPUnit tests passed
 
-          ## Version Comparison
-          - Latest PHP available: ${{ needs.check-versions.outputs.latest_php }}
-          - Latest Moodle available: ${{ needs.check-versions.outputs.latest_moodle }}
-        branch: update-php${{ inputs.php_version }}-moodle${{ inputs.moodle_version }}
+          The install test ran on these updated files before this pull request was opened:
+
+          ✅ Moodle installed and served through nginx
+          ✅ Login, file upload/download and cron checks passed
+        branch: update-php${{ steps.updated.outputs.php }}-moodle${{ steps.updated.outputs.moodle }}
         delete-branch: true

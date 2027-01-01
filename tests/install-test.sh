@@ -8,7 +8,7 @@ PORT="${MOODLE_TEST_PORT:-8080}"
 BASE_URL="http://127.0.0.1:${PORT}"
 export MOODLE_WWW_ROOT="$BASE_URL"
 
-COMPOSE=(docker compose -f docker-compose.yml -p moodle-ult6-test)
+COMPOSE=(docker compose --env-file /dev/null -f docker-compose.yml -p moodle-ult6-test)
 ADMIN_USER="admin"
 ADMIN_PASS="MoodleUlt6AdminPass"
 ADMIN_EMAIL="admin@example.com"
@@ -35,6 +35,31 @@ cleanup() {
 }
 trap cleanup EXIT
 
+EXPECTED_PHP="$(grep -oE 'php[0-9]+\.[0-9]+' Dockerfile | head -n 1 | sed 's/^php//' || true)"
+EXPECTED_MOODLE_CODE="$(grep -oE 'stable[0-9]+' Dockerfile | head -n 1 | sed 's/^stable//' || true)"
+[ -n "$EXPECTED_PHP" ] || fail "cannot read the PHP version from Dockerfile"
+[ -n "$EXPECTED_MOODLE_CODE" ] || fail "cannot read the Moodle version from Dockerfile"
+EXPECTED_MOODLE="$(printf '%d.%d' "$((10#${EXPECTED_MOODLE_CODE} / 100))" "$((10#${EXPECTED_MOODLE_CODE} % 100))")"
+echo "Expected PHP: $EXPECTED_PHP, expected Moodle: $EXPECTED_MOODLE"
+
+echo "==> Checking that compose refuses to start without database passwords"
+if env -u MOODLE_DB_PASSWORD -u MOODLE_DB_ROOT_PASSWORD "${COMPOSE[@]}" config \
+    >/dev/null 2>"$WORKDIR/compose-no-passwords.txt"; then
+    fail "docker compose config accepted a configuration without database passwords"
+fi
+grep -q 'MOODLE_DB_PASSWORD is required' "$WORKDIR/compose-no-passwords.txt" \
+    || fail "compose did not explain that MOODLE_DB_PASSWORD is required"
+grep -q 'MOODLE_DB_ROOT_PASSWORD is required' "$WORKDIR/compose-no-passwords.txt" \
+    || fail "compose did not explain that MOODLE_DB_ROOT_PASSWORD is required"
+
+random_password() {
+    dd if=/dev/urandom bs=32 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n'
+}
+
+MOODLE_DB_PASSWORD="$(random_password)"
+MOODLE_DB_ROOT_PASSWORD="$(random_password)"
+export MOODLE_DB_PASSWORD MOODLE_DB_ROOT_PASSWORD
+
 echo "==> Building the image and starting MariaDB"
 "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
 "${COMPOSE[@]}" build --pull
@@ -54,8 +79,8 @@ done
 PHP_VERSION_OUTPUT="$("${COMPOSE[@]}" exec -T app php -r 'echo PHP_VERSION;' | tr -d '\r')"
 echo "PHP version in container: $PHP_VERSION_OUTPUT"
 case "$PHP_VERSION_OUTPUT" in
-    8.4.*) ;;
-    *) fail "expected PHP 8.4, got $PHP_VERSION_OUTPUT" ;;
+    "$EXPECTED_PHP".*) ;;
+    *) fail "expected PHP $EXPECTED_PHP, got $PHP_VERSION_OUTPUT" ;;
 esac
 
 SODIUM_OUTPUT="$("${COMPOSE[@]}" exec -T app php -r 'echo extension_loaded("sodium") ? "yes" : "no";' | tr -d '\r')"
@@ -76,16 +101,18 @@ INSTALL_EPOCH="$(date +%s)"
 
 echo "==> Checking the container environment"
 ENV_JSON="$("${COMPOSE[@]}" exec -T -u www-data app php /tmp/moodle-test-helper.php environment | tr -d '\r')"
-python3 - "$ENV_JSON" <<'PY'
+python3 - "$ENV_JSON" "$EXPECTED_PHP" "$EXPECTED_MOODLE" <<'PY'
 import json
 import sys
 
 env = json.loads(sys.argv[1])
-assert env["php"].startswith("8.4"), env
+expected_php = sys.argv[2]
+expected_moodle = sys.argv[3]
+assert env["php"].startswith(expected_php), env
 assert env["sodium"] is True, env
 assert env["xsendfile"] == "X-Accel-Redirect", env
 assert env["aliases"].get("/dataroot/") == "/usr/share/nginx/html/moodledata", env
-assert env["release"].startswith("5.3"), env
+assert env["release"].startswith(expected_moodle), env
 print("Moodle release:", env["release"])
 PY
 

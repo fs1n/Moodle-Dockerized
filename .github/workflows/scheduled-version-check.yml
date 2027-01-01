@@ -6,14 +6,14 @@ on:
     - cron: '0 9 * * 1'
   workflow_dispatch:
     inputs:
-      create_pr:
-        description: 'Create PR if updates are available'
+      post_issue:
+        description: 'Post or update the version-update issue (default: report only)'
         required: false
-        default: true
+        default: false
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
   issues: write
 
 jobs:
@@ -23,156 +23,117 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Check for PHP updates
-      id: check_php
+    - name: Check versions with the update script
+      id: versions
       run: |
-        # Get current PHP version from Dockerfile
-        CURRENT_PHP=$(grep -oP 'php\K8\.\d+' Dockerfile | head -1)
-        
-        # Get latest PHP version with fallback and conservative approach
-        LATEST_PHP=$(curl -s --connect-timeout 10 --max-time 30 "https://www.php.net/releases/active" | grep -oP 'PHP \K8\.\d+' | sort -V | tail -1 2>/dev/null || echo "")
-        
-        # Be conservative with PHP updates - default to current version if API fails or if latest is too new
-        if [[ -z "$LATEST_PHP" ]] || [[ "$LATEST_PHP" == "8.4" ]]; then
-          LATEST_PHP="8.3"  # Conservative stable choice
-        fi
-        
-        echo "current_php=$CURRENT_PHP" >> $GITHUB_OUTPUT
-        echo "latest_php=$LATEST_PHP" >> $GITHUB_OUTPUT
-        echo "php_update_available=$([[ "$CURRENT_PHP" != "$LATEST_PHP" ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
-        
-        echo "Current PHP: $CURRENT_PHP"
-        echo "Latest PHP: $LATEST_PHP"
+        set -euo pipefail
+        output="$(./scripts/update-versions.sh check)"
+        printf '%s\n' "$output"
+        {
+          echo '### Version check'
+          echo '```'
+          printf '%s\n' "$output"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
 
-    - name: Check for Moodle updates
-      id: check_moodle
-      run: |
-        # Get current Moodle version from Dockerfile
-        CURRENT_MOODLE=$(grep -oP 'stable\K\d+' Dockerfile | head -1)
-        
-        # Get latest Moodle version with fallback and conservative approach
-        LATEST_MOODLE=$(curl -s --connect-timeout 10 --max-time 30 "https://download.moodle.org/releases/latest/" | grep -oP 'stable\K\d+' | sort -n | tail -1 2>/dev/null || echo "")
-        
-        # Be conservative with Moodle updates - prefer LTS versions
-        if [[ -z "$LATEST_MOODLE" ]] || [[ "$LATEST_MOODLE" == "500" ]]; then
-          LATEST_MOODLE="404"  # Moodle 4.4 LTS is more stable than 5.0
-        fi
-        
-        echo "current_moodle=$CURRENT_MOODLE" >> $GITHUB_OUTPUT
-        echo "latest_moodle=$LATEST_MOODLE" >> $GITHUB_OUTPUT
-        echo "moodle_update_available=$([[ "$CURRENT_MOODLE" != "$LATEST_MOODLE" ]] && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
-        
-        echo "Current Moodle: $CURRENT_MOODLE"
-        echo "Latest Moodle: $LATEST_MOODLE"
+        for key in current_php current_moodle latest_php latest_moodle php_update moodle_update update_available; do
+          value="$(printf '%s\n' "$output" | sed -n "s/^${key}=//p" | tail -n 1)"
+          if [ -z "$value" ]; then
+            echo "The update script did not report ${key}" >&2
+            exit 1
+          fi
+          echo "${key}=${value}" >> "$GITHUB_OUTPUT"
+        done
 
-    - name: Update version badges in README
-      run: |
-        # Get current versions from previous steps
-        PHP_VERSION="${{ steps.check_php.outputs.current_php }}"
-        MOODLE_VERSION="${{ steps.check_moodle.outputs.current_moodle }}"
-        
-        # Convert Moodle version to readable format (404 -> 4.4 LTS)
-        case "$MOODLE_VERSION" in
-          "400") MOODLE_DISPLAY="4.0" ;;
-          "401") MOODLE_DISPLAY="4.1" ;;
-          "402") MOODLE_DISPLAY="4.2" ;;
-          "403") MOODLE_DISPLAY="4.3" ;;
-          "404") MOODLE_DISPLAY="4.4_LTS" ;;
-          "405") MOODLE_DISPLAY="4.5" ;;
-          "500") MOODLE_DISPLAY="5.0" ;;
-          *) MOODLE_DISPLAY="$MOODLE_VERSION" ;;
-        esac
-        
-        # Update PHP badge
-        sed -i "s|PHP-[0-9.]*-blue|PHP-$PHP_VERSION-blue|g" README.md
-        
-        # Update Moodle badge
-        sed -i "s|Moodle-[^-]*-green|Moodle-$MOODLE_DISPLAY-green|g" README.md
-        
-        echo "Updated badges to PHP $PHP_VERSION and Moodle $MOODLE_DISPLAY"
-        
-        # Check if changes were made
-        if git diff --quiet README.md; then
-          echo "No badge updates needed"
-        else
-          echo "Badge updates made:"
-          git diff README.md
-        fi
-
-    - name: Commit badge updates
-      run: |
-        if ! git diff --quiet README.md; then
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git add README.md
-          git commit -m "Update version badges: PHP ${{ steps.check_php.outputs.current_php }}, Moodle ${{ steps.check_moodle.outputs.current_moodle }}"
-          git push
-          echo "Version badges updated and committed"
-        else
-          echo "No badge updates to commit"
-        fi
-
-    - name: Create issue for updates
-      if: steps.check_php.outputs.php_update_available == 'true' || steps.check_moodle.outputs.moodle_update_available == 'true'
+    - name: Report or post the update issue
       uses: actions/github-script@v7
+      env:
+        CURRENT_PHP: ${{ steps.versions.outputs.current_php }}
+        CURRENT_MOODLE: ${{ steps.versions.outputs.current_moodle }}
+        LATEST_PHP: ${{ steps.versions.outputs.latest_php }}
+        LATEST_MOODLE: ${{ steps.versions.outputs.latest_moodle }}
+        PHP_UPDATE: ${{ steps.versions.outputs.php_update }}
+        MOODLE_UPDATE: ${{ steps.versions.outputs.moodle_update }}
+        UPDATE_AVAILABLE: ${{ steps.versions.outputs.update_available }}
+        POST_ISSUE: ${{ inputs.post_issue }}
       with:
         script: |
-          const phpUpdate = '${{ steps.check_php.outputs.php_update_available }}' === 'true';
-          const moodleUpdate = '${{ steps.check_moodle.outputs.moodle_update_available }}' === 'true';
-          
-          let updateDetails = [];
+          const currentPhp = process.env.CURRENT_PHP;
+          const currentMoodle = process.env.CURRENT_MOODLE;
+          const latestPhp = process.env.LATEST_PHP;
+          const latestMoodle = process.env.LATEST_MOODLE;
+          const phpUpdate = process.env.PHP_UPDATE === 'true';
+          const moodleUpdate = process.env.MOODLE_UPDATE === 'true';
+          const updateAvailable = process.env.UPDATE_AVAILABLE === 'true';
+          const shouldPost = context.eventName === 'schedule' || String(process.env.POST_ISSUE).toLowerCase() === 'true';
+
+          if (!updateAvailable) {
+            core.info(`No update available. PHP ${currentPhp}, Moodle ${currentMoodle}.`);
+            await core.summary
+              .addHeading('No updates available')
+              .addRaw(`<p>Current PHP: <code>${currentPhp}</code>, current Moodle: <code>${currentMoodle}</code>. The latest Moodle release supports PHP <code>${latestPhp}</code>.</p>`)
+              .write();
+            return;
+          }
+
+          const updateDetails = [];
           if (phpUpdate) {
-            updateDetails.push(`- **PHP**: ${{ steps.check_php.outputs.current_php }} → ${{ steps.check_php.outputs.latest_php }}`);
+            updateDetails.push(`- **PHP**: ${currentPhp} → ${latestPhp}`);
           }
           if (moodleUpdate) {
-            updateDetails.push(`- **Moodle**: ${{ steps.check_moodle.outputs.current_moodle }} → ${{ steps.check_moodle.outputs.latest_moodle }}`);
+            updateDetails.push(`- **Moodle**: ${currentMoodle} → ${latestMoodle}`);
           }
-          
-          const title = `🔄 Version Updates Available`;
-          const body = `## Updates Available
-          
-          The following component updates are available:
-          
-          ${updateDetails.join('\n')}
-          
-          ## Next Steps
-          
-          1. **Manual Testing**: Run the manual workflow to test these versions:
-             - Go to [Actions → Test and Update Versions](../../actions/workflows/test-and-update.yml)
-             - Click "Run workflow"
-             - Set PHP version to: \`${{ steps.check_php.outputs.latest_php }}\`
-             - Set Moodle version to: \`${{ steps.check_moodle.outputs.latest_moodle }}\`
-             - Enable "Create a new release if tests pass" if desired
-          
-          2. **Alternative**: Use the update script locally:
-             \`\`\`bash
-             ./scripts/update-versions.sh update ${{ steps.check_php.outputs.latest_php }} ${{ steps.check_moodle.outputs.latest_moodle }}
-             \`\`\`
-          
-          ## Version Details
-          
-          | Component | Current | Latest | Update Available |
-          |-----------|---------|--------|------------------|
-          | PHP | ${{ steps.check_php.outputs.current_php }} | ${{ steps.check_php.outputs.latest_php }} | ${phpUpdate ? '✅' : '❌'} |
-          | Moodle | ${{ steps.check_moodle.outputs.current_moodle }} | ${{ steps.check_moodle.outputs.latest_moodle }} | ${moodleUpdate ? '✅' : '❌'} |
-          
-          ---
-          *This issue was automatically created by the scheduled version check workflow.*`;
-          
-          // Check if a similar issue already exists
+
+          const title = '🔄 Version Updates Available';
+          const body = [
+            '## Updates Available',
+            '',
+            'The following component updates are available:',
+            '',
+            ...updateDetails,
+            '',
+            '## Next Steps',
+            '',
+            '1. Review this issue. Run the manual workflow **Test and Update Versions** with these versions. It applies them with `scripts/update-versions.sh`, runs the install test on the updated files, and only then opens a pull request.',
+            '2. Or apply them locally:',
+            '   ```bash',
+            `   ./scripts/update-versions.sh update ${latestPhp} ${latestMoodle}`,
+            '   ```',
+            '',
+            '## Version Details',
+            '',
+            '| Component | Current | Latest | Update Available |',
+            '|-----------|---------|--------|------------------|',
+            `| PHP | ${currentPhp} | ${latestPhp} | ${phpUpdate ? '✅' : '❌'} |`,
+            `| Moodle | ${currentMoodle} | ${latestMoodle} | ${moodleUpdate ? '✅' : '❌'} |`,
+            '',
+            '---',
+            '*This issue was automatically created by the scheduled version check workflow.*'
+          ].join('\n');
+
+          if (!shouldPost) {
+            core.info(`Report only, no issue was posted. A posting run would create or update this issue:\n\n${title}\n\n${body}`);
+            await core.summary
+              .addHeading('Manual run: report only')
+              .addRaw('<p>No issue was posted. A scheduled run, or a manual run with <code>post_issue</code> enabled, would create or update this issue:</p>')
+              .addHeading(title, 3)
+              .addCodeBlock(body, 'markdown')
+              .write();
+            return;
+          }
+
           const issues = await github.rest.issues.listForRepo({
             owner: context.repo.owner,
             repo: context.repo.repo,
             state: 'open',
             labels: 'version-update'
           });
-          
-          const existingIssue = issues.data.find(issue => 
+
+          const existingIssue = issues.data.find(issue =>
             issue.title.includes('Version Updates Available')
           );
-          
+
           if (existingIssue) {
-            // Update existing issue
             await github.rest.issues.update({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -180,9 +141,12 @@ jobs:
               title: title,
               body: body
             });
-            console.log(`Updated existing issue: ${existingIssue.html_url}`);
+            core.info(`Updated existing issue: ${existingIssue.html_url}`);
+            await core.summary
+              .addHeading('Update issue updated')
+              .addRaw(`<p><a href="${existingIssue.html_url}">${existingIssue.html_url}</a></p>`)
+              .write();
           } else {
-            // Create new issue
             const issue = await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -190,12 +154,9 @@ jobs:
               body: body,
               labels: ['version-update', 'enhancement']
             });
-            console.log(`Created new issue: ${issue.data.html_url}`);
+            core.info(`Created new issue: ${issue.data.html_url}`);
+            await core.summary
+              .addHeading('Update issue created')
+              .addRaw(`<p><a href="${issue.data.html_url}">${issue.data.html_url}</a></p>`)
+              .write();
           }
-
-    - name: No updates available
-      if: steps.check_php.outputs.php_update_available == 'false' && steps.check_moodle.outputs.moodle_update_available == 'false'
-      run: |
-        echo "All versions are up to date!"
-        echo "Current PHP: ${{ steps.check_php.outputs.current_php }}"
-        echo "Current Moodle: ${{ steps.check_moodle.outputs.current_moodle }}"

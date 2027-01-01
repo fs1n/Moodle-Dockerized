@@ -478,3 +478,6 @@ composer.lock
 
 # PHPUnit phar files
 phpunit.phar
+
+# Local Docker Compose secrets
+.env
