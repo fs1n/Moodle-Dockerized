@@ -1,0 +1,43 @@
+services:
+  app:
+    build: .
+    image: moodle-dockerized:latest
+    ports:
+      - "8080:80"
+    environment:
+      MOODLE_DB_TYPE: mariadb
+      MOODLE_DB_HOST: db
+      MOODLE_DB_PORT: "3306"
+      MOODLE_DB_NAME: moodle
+      MOODLE_DB_USER: moodle
+      MOODLE_DB_PASSWORD: ${MOODLE_DB_PASSWORD:-MoodleUlt6TestPass}
+      MOODLE_DB_PREFIX: mdl_
+      MOODLE_WWW_ROOT: ${MOODLE_WWW_ROOT:-http://localhost:8080}
+      MOODLE_DATA_ROOT: /usr/share/nginx/html/moodledata
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/login/index.php"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  db:
+    image: mariadb:11.4.14
+    environment:
+      MARIADB_DATABASE: moodle
+      MARIADB_USER: moodle
+      MARIADB_PASSWORD: ${MOODLE_DB_PASSWORD:-MoodleUlt6TestPass}
+      MARIADB_ROOT_PASSWORD: ${MOODLE_DB_ROOT_PASSWORD:-MoodleUlt6RootPass}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - db-data:/var/lib/mysql
+
+volumes:
+  db-data:
