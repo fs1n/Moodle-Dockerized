@@ -92,7 +92,7 @@ PY
 echo "==> Loading the login page"
 login_ready=
 for _ in $(seq 1 60); do
-    if curl -fsS -c "$COOKIES" "$BASE_URL/login/index.php" -o "$WORKDIR/login.html"; then
+    if curl -fsSL -b "$COOKIES" -c "$COOKIES" "$BASE_URL/login/index.php" -o "$WORKDIR/login.html"; then
         login_ready=1
         break
     fi
@@ -102,7 +102,7 @@ done
 grep -q 'name="logintoken"' "$WORKDIR/login.html" || fail "login form has no logintoken"
 
 echo "==> Checking the login page styles"
-CSS_URL="$(grep -oE 'href="[^"]*theme/styles\.php[^"]*"' "$WORKDIR/login.html" | head -1 | sed -E 's/^href="//; s/"$//')"
+CSS_URL="$(grep -oE 'href="[^"]*theme/styles\.php[^"]*"' "$WORKDIR/login.html" | head -1 | sed -E 's/^href="//; s/"$//; s/&amp;/\&/g')"
 [ -n "$CSS_URL" ] || fail "login page has no theme stylesheet"
 case "$CSS_URL" in
     http*) ;;
@@ -115,7 +115,7 @@ grep -qi 'font-family' "$WORKDIR/style.css" || fail "theme stylesheet has no CSS
 echo "Theme stylesheet: $STYLE_BYTES bytes"
 
 echo "==> Logging in as admin"
-LOGIN_TOKEN="$(grep -oE 'name="logintoken" value="[^"]+"' "$WORKDIR/login.html" | sed -E 's/.*value="([^"]+)"/\1/' | head -1)"
+LOGIN_TOKEN="$(grep -oE 'name="logintoken"[^>]*value="[^"]+"' "$WORKDIR/login.html" | sed -E 's/.*value="([^"]+)"/\1/' | head -1)"
 [ -n "$LOGIN_TOKEN" ] || fail "could not read the login token"
 curl -fsS -L -b "$COOKIES" -c "$COOKIES" \
     --data-urlencode "username=$ADMIN_USER" \
