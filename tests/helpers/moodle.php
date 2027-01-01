@@ -26,12 +26,12 @@ switch ($command) {
         break;
 
     case 'user-context':
-        $user = core_user::get_user_by_username('admin', '*', MUST_EXIST);
+        $user = core_user::get_user_by_username('admin', '*', null, MUST_EXIST);
         echo context_user::instance($user->id)->id;
         break;
 
     case 'draft-itemid':
-        $USER = core_user::get_user_by_username('admin', '*', MUST_EXIST);
+        $USER = core_user::get_user_by_username('admin', '*', null, MUST_EXIST);
         echo file_get_unused_draft_itemid();
         break;
 
