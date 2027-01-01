@@ -167,7 +167,7 @@ echo "Downloaded file matches the uploaded file"
 
 echo "==> Checking the X-Accel-Redirect path"
 LOG_OUTPUT="$("${COMPOSE[@]}" exec -T app tail -n 200 /var/log/nginx/host.access.log)"
-grep -q 'uri="/dataroot/' <<<"$LOG_OUTPUT" || fail "no internal /dataroot/ request in the nginx access log"
+grep -q 'uri="/dataroot/' <<<"$LOG_OUTPUT" || fail "no internal /dataroot/ request in the nginx access log: $(tail -n 5 <<<"$LOG_OUTPUT")"
 
 echo "==> Checking the container cron definition"
 CRON_FILE="$("${COMPOSE[@]}" exec -T app cat /etc/cron.d/moodle | tr -d '\r')"
