@@ -9,6 +9,11 @@ cd /usr/share/nginx/html/moodle
 
 set -euo pipefail
 
+# Moodle 5.3's xsendfile helper needs localrequestdir to exist.
+mkdir -p /tmp/requestdir
+chown www-data:www-data /tmp/requestdir
+chmod 0700 /tmp/requestdir
+
 file_env() {
   local var="$1"
   local fileVar="${var}_FILE"
