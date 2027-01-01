@@ -18,7 +18,11 @@ switch ($command) {
         break;
 
     case 'upload-repository':
-        echo $DB->get_field('repository', 'id', ['type' => 'upload', 'visible' => 1], IGNORE_MULTIPLE) ?: '';
+        $sql = "SELECT i.id
+                  FROM {repository_instances} i
+                  JOIN {repository} r ON r.id = i.typeid
+                 WHERE r.type = 'upload' AND r.visible = 1";
+        echo (int)$DB->get_field_sql($sql, [], IGNORE_MULTIPLE);
         break;
 
     case 'user-context':
