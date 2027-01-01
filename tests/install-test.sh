@@ -89,34 +89,17 @@ assert env["release"].startswith("5.3"), env
 print("Moodle release:", env["release"])
 PY
 
-echo "==> Inspecting the login URL"
-"${COMPOSE[@]}" exec -T app php -r 'define("CLI_SCRIPT", true); require "/usr/share/nginx/html/moodle/config.php"; echo "wwwroot=", $CFG->wwwroot, " dataroot=", $CFG->dataroot, "\n";'
-"${COMPOSE[@]}" exec -T app sh -c 'id www-data; ls -ld /usr/share/nginx/html/moodledata /usr/share/nginx/html/moodledata/sessions 2>&1; grep -E "^(user|group)" /etc/php/8.4/fpm/pool.d/www.conf' || true
-"${COMPOSE[@]}" exec -T app php -r 'define("CLI_SCRIPT", true); require "/usr/share/nginx/html/moodle/config.php"; echo "version=", ($CFG->version ?? "null"), " rolesactive=", ($CFG->rolesactive ?? "null"), " adminsetuppending=", ($CFG->adminsetuppending ?? "null"), " release=", ($CFG->release ?? "null"), " initial=", during_initial_install() ? "yes" : "no", " maintenance=", ($CFG->maintenance_later ?? "null"), " maintenance_enabled=", ($CFG->maintenance_enabled ?? "null"), " upgraderunning=", ($CFG->upgraderunning ?? "null"), "\n";'
-URL="$BASE_URL/login/index.php"
-curl -sS -D "$WORKDIR/hop.hdr" -o "$WORKDIR/hop.html" -b "$COOKIES" -c "$COOKIES" "$URL" || true
-grep -iE '^(HTTP/|location:)' "$WORKDIR/hop.hdr" || true
-sed -e 's/<[^>]*>/ /g' "$WORKDIR/hop.html" | tr -s ' \n' ' ' | cut -c1-1000
-echo
-for hop in 1 2 3 4 5 6; do
-    HOP="$(curl -sS -o /dev/null -w '%{http_code}|%{redirect_url}' -b "$COOKIES" -c "$COOKIES" "$URL" || true)"
-    echo "hop $hop: $HOP"
-    URL="${HOP#*|}"
-    [ -n "$URL" ] || break
-done
-"${COMPOSE[@]}" exec -T app tail -n 20 /var/log/nginx/host.access.log || true
-"${COMPOSE[@]}" exec -T app ls -ld /usr/share/nginx/html/moodledata/sessions /usr/share/nginx/html/moodledata/muc 2>&1 || true
-
 echo "==> Loading the login page"
 login_ready=
-for _ in $(seq 1 60); do
-    if curl -fsSL -b "$COOKIES" -c "$COOKIES" "$BASE_URL/login/index.php" -o "$WORKDIR/login.html"; then
+for _ in $(seq 1 30); do
+    HTTP_CODE="$(curl -sSL --max-redirs 5 -b "$COOKIES" -c "$COOKIES" -w '%{http_code}' "$BASE_URL/login/index.php" -o "$WORKDIR/login.html" || true)"
+    if [ "$HTTP_CODE" = "200" ]; then
         login_ready=1
         break
     fi
     sleep 2
 done
-[ -n "$login_ready" ] || fail "login page did not load"
+[ -n "$login_ready" ] || fail "login page did not load: $(sed -e 's/<[^>]*>/ /g' "$WORKDIR/login.html" | tr -s ' \n' ' ' | cut -c1-300)"
 grep -q 'name="logintoken"' "$WORKDIR/login.html" || fail "login form has no logintoken"
 
 echo "==> Checking the login page styles"
