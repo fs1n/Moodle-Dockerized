@@ -92,8 +92,15 @@ PY
 echo "==> Inspecting the login URL"
 "${COMPOSE[@]}" exec -T app php -r 'define("CLI_SCRIPT", true); require "/usr/share/nginx/html/moodle/config.php"; echo "wwwroot=", $CFG->wwwroot, " dataroot=", $CFG->dataroot, "\n";'
 "${COMPOSE[@]}" exec -T app sh -c 'id www-data; ls -ld /usr/share/nginx/html/moodledata /usr/share/nginx/html/moodledata/sessions 2>&1; grep -E "^(user|group)" /etc/php/8.4/fpm/pool.d/www.conf' || true
-curl -sS -o /dev/null -D "$WORKDIR/headers.txt" --max-redirs 4 -b "$COOKIES" -c "$COOKIES" "$BASE_URL/login/index.php" || true
-grep -iE '^(HTTP/|location:|set-cookie:)' "$WORKDIR/headers.txt" | head -30 || true
+"${COMPOSE[@]}" exec -T app php -r 'define("CLI_SCRIPT", true); require "/usr/share/nginx/html/moodle/config.php"; echo "version=", ($CFG->version ?? "null"), " rolesactive=", ($CFG->rolesactive ?? "null"), " adminsetuppending=", ($CFG->adminsetuppending ?? "null"), " release=", ($CFG->release ?? "null"), " initial=", during_initial_install() ? "yes" : "no", "\n";'
+URL="$BASE_URL/login/index.php"
+for hop in 1 2 3 4 5 6; do
+    HOP="$(curl -sS -o /dev/null -w '%{http_code}|%{redirect_url}' -b "$COOKIES" -c "$COOKIES" "$URL" || true)"
+    echo "hop $hop: $HOP"
+    URL="${HOP#*|}"
+    [ -n "$URL" ] || break
+done
+"${COMPOSE[@]}" exec -T app tail -n 20 /var/log/nginx/host.access.log || true
 
 echo "==> Loading the login page"
 login_ready=
