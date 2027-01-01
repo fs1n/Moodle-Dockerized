@@ -49,7 +49,12 @@ if env -u MOODLE_DB_PASSWORD -u MOODLE_DB_ROOT_PASSWORD "${COMPOSE[@]}" config \
 fi
 grep -q 'MOODLE_DB_PASSWORD is required' "$WORKDIR/compose-no-passwords.txt" \
     || fail "compose did not explain that MOODLE_DB_PASSWORD is required"
-grep -q 'MOODLE_DB_ROOT_PASSWORD is required' "$WORKDIR/compose-no-passwords.txt" \
+
+if env -u MOODLE_DB_ROOT_PASSWORD MOODLE_DB_PASSWORD=placeholder "${COMPOSE[@]}" config \
+    >/dev/null 2>"$WORKDIR/compose-no-root-password.txt"; then
+    fail "docker compose config accepted a configuration without the database root password"
+fi
+grep -q 'MOODLE_DB_ROOT_PASSWORD is required' "$WORKDIR/compose-no-root-password.txt" \
     || fail "compose did not explain that MOODLE_DB_ROOT_PASSWORD is required"
 
 random_password() {
