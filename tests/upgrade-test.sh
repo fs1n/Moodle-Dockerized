@@ -113,10 +113,18 @@ http_login() {
     local after="$WORKDIR/${label}-loggedin.html"
     local token
 
-    curl -fsSL --max-redirs 5 -b "$jar" -c "$jar" "$BASE_URL/login/index.php" -o "$page" \
-        || { echo "could not load the login page for $username" >&2; return 1; }
-    token="$(grep -oE 'name="logintoken"[^>]*value="[^"]+"' "$page" | sed -E 's/.*value="([^"]+)"/\1/' | head -1)"
-    [ -n "$token" ] || { echo "login page for $username has no logintoken" >&2; return 1; }
+    token=
+    for _ in $(seq 1 30); do
+        curl -fsSL --max-redirs 5 -b "$jar" -c "$jar" "$BASE_URL/login/index.php" -o "$page" \
+            || { echo "could not load the login page for $username" >&2; return 1; }
+        token="$(grep -oE 'name="logintoken"[^>]*value="[^"]+"' "$page" | sed -E 's/.*value="([^"]+)"/\1/' | head -1)"
+        [ -n "$token" ] && break
+        sleep 2
+    done
+    if [ -z "$token" ]; then
+        echo "login page for $username has no logintoken; title: $(grep -oE '<title>[^<]*' "$page" | head -1 | sed 's/<title>//'); body: $(sed -e 's/<[^>]*>/ /g' "$page" | tr -s ' \n' ' ' | cut -c1-300)" >&2
+        return 1
+    fi
 
     curl -fsS -L -b "$jar" -c "$jar" \
         --data-urlencode "username=$username" \
@@ -264,6 +272,9 @@ echo "==> Running the Moodle upgrade"
 UPGRADE_EPOCH="$(date +%s)"
 docker exec -u www-data "$NEW_APP" php /usr/share/nginx/html/moodle/admin/cli/upgrade.php --non-interactive \
     || fail "admin/cli/upgrade.php failed"
+MAINTENANCE_FLAGS="$(docker exec "$NEW_DB" mariadb -u root -p"$ROOT_PASS" -N -B -e \
+    "SELECT CONCAT(name, '=', value) FROM moodle.mdl_config WHERE name IN ('maintenance_enabled', 'outagelessupgrade', 'upgraderunning')" 2>/dev/null | tr '\n' ' ')"
+echo "Maintenance flags after upgrade: ${MAINTENANCE_FLAGS:-none}"
 
 echo "==> Checking the upgraded site"
 docker cp tests/helpers/upgrade-seed.php "$NEW_APP:/tmp/upgrade-seed.php" >/dev/null
