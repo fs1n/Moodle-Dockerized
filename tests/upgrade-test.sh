@@ -11,12 +11,15 @@ OLD_IMAGE="ghlix/moodle-dockerized@${OLD_IMAGE_DIGEST}"
 OLD_DB_IMAGE="mariadb:10.11.20"
 NEW_DB_IMAGE="mariadb:11.4.14"
 NEW_IMAGE="moodle-dockerized:ult13-upgrade-test"
-PORT="${MOODLE_UPGRADE_TEST_PORT:-18080}"
-BASE_URL="http://127.0.0.1:${PORT}"
+# The old image hardcodes the public port to 80. Reaching it over a fixed
+# container address keeps the old image unchanged and keeps wwwroot in sync.
+APP_IP="${MOODLE_UPGRADE_TEST_IP:-172.31.213.10}"
+BASE_URL="http://${APP_IP}"
 export MOODLE_WWW_ROOT="$BASE_URL"
 
 PREFIX="moodle-ult13-$$"
 NETWORK="${PREFIX}-net"
+SUBNET="${MOODLE_UPGRADE_TEST_SUBNET:-172.31.213.0/24}"
 OLD_DB_VOLUME="${PREFIX}-olddb"
 NEW_DB_VOLUME="${PREFIX}-newdb"
 OLD_DB="${PREFIX}-olddb"
@@ -137,7 +140,7 @@ DB_PASS="$(random_password)"
 ROOT_PASS="$(random_password)"
 
 echo "==> Preparing the network, volumes and sample file"
-docker network create "$NETWORK" >/dev/null
+docker network create --subnet "$SUBNET" "$NETWORK" >/dev/null
 docker volume create "$OLD_DB_VOLUME" >/dev/null
 docker volume create "$NEW_DB_VOLUME" >/dev/null
 mkdir -p "$WORKDIR/moodledata"
@@ -160,7 +163,7 @@ echo "==> Pulling the pinned old image $OLD_IMAGE"
 docker pull "$OLD_IMAGE" >/dev/null
 
 echo "==> Starting the old Moodle 4.4 container"
-docker run -d --name "$OLD_APP" --network "$NETWORK" -p "${PORT}:80" \
+docker run -d --name "$OLD_APP" --network "$NETWORK" --ip "$APP_IP" \
     -e MOODLE_DB_TYPE=mariadb \
     -e MOODLE_DB_HOST=db \
     -e MOODLE_DB_PORT=3306 \
@@ -211,6 +214,7 @@ docker exec "$OLD_DB" mariadb-dump -u root -p"$ROOT_PASS" \
     moodle > "$DUMP_FILE" 2>/dev/null
 [ -s "$DUMP_FILE" ] || fail "the database dump is empty"
 docker rm -f "$OLD_DB" >/dev/null
+docker rm -f "$OLD_APP" >/dev/null
 docker volume rm "$OLD_DB_VOLUME" >/dev/null
 
 echo "==> Starting MariaDB 11.4 and restoring the dump"
@@ -233,7 +237,7 @@ echo "==> Building the Moodle 5.3 image from this branch"
 docker build -t "$NEW_IMAGE" .
 
 echo "==> Starting Moodle 5.3 on the old database without running the upgrade"
-docker run -d --name "$NEW_APP" --network "$NETWORK" -p "${PORT}:80" \
+docker run -d --name "$NEW_APP" --network "$NETWORK" --ip "$APP_IP" \
     -e MOODLE_DB_TYPE=mariadb \
     -e MOODLE_DB_HOST=db \
     -e MOODLE_DB_PORT=3306 \
