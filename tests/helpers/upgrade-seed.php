@@ -70,12 +70,12 @@ switch ($command) {
             $manual->enrol_user($instance, $studentid, $studentroleid);
         }
 
-        $usercontext = context_user::instance($admin->id);
+        $coursecontext = context_course::instance($course->id);
         $fs = get_file_storage();
         $fs->create_file_from_pathname([
-            'contextid' => $usercontext->id,
-            'component' => 'user',
-            'filearea' => 'private',
+            'contextid' => $coursecontext->id,
+            'component' => 'course',
+            'filearea' => 'summary',
             'itemid' => 0,
             'filepath' => '/',
             'filename' => $filename,
@@ -89,8 +89,8 @@ switch ($command) {
             'courseshortname' => $course->shortname,
             'studentid' => (int)$studentid,
             'studentusername' => $studentuser,
-            'usercontextid' => (int)$usercontext->id,
-            'fileurl' => $CFG->wwwroot . '/pluginfile.php/' . $usercontext->id . '/user/private/0/' . $filename,
+            'coursecontextid' => (int)$coursecontext->id,
+            'fileurl' => $CFG->wwwroot . '/pluginfile.php/' . $coursecontext->id . '/course/summary/0/' . $filename,
         ]);
         break;
 
@@ -103,9 +103,9 @@ switch ($command) {
             'enrolid' => $instance->id,
             'userid' => $student->id,
         ]);
-        $usercontext = context_user::instance($admin->id);
+        $coursecontext = context_course::instance($course->id);
         $fs = get_file_storage();
-        $file = $fs->get_file($usercontext->id, 'user', 'private', 0, '/', $filename);
+        $file = $fs->get_file($coursecontext->id, 'course', 'summary', 0, '/', $filename);
         echo json_encode([
             'release' => $CFG->release,
             'version' => $CFG->version,
@@ -116,8 +116,8 @@ switch ($command) {
             'fileexist' => (bool)$file,
             'filesize' => $file ? $file->get_filesize() : 0,
             'filecontenthash' => $file ? $file->get_contenthash() : '',
-            'usercontextid' => (int)$usercontext->id,
-            'fileurl' => $CFG->wwwroot . '/pluginfile.php/' . $usercontext->id . '/user/private/0/' . $filename,
+            'coursecontextid' => (int)$coursecontext->id,
+            'fileurl' => $CFG->wwwroot . '/pluginfile.php/' . $coursecontext->id . '/course/summary/0/' . $filename,
         ]);
         break;
 
