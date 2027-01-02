@@ -80,7 +80,9 @@ wait_for_db() {
 wait_for_config() {
     local container="$1"
     for _ in $(seq 1 60); do
-        if docker exec "$container" test -f /usr/share/nginx/html/moodle/config.php; then
+        if docker exec "$container" test -f /usr/share/nginx/html/moodle/config.php &&
+            docker exec "$container" grep -q "dataroot.*usr/share/nginx/html/moodledata" /usr/share/nginx/html/moodle/config.php &&
+            docker exec "$container" grep -q "wwwroot.*$BASE_URL" /usr/share/nginx/html/moodle/config.php; then
             return 0
         fi
         sleep 2
