@@ -175,7 +175,8 @@ docker run -d --name "$OLD_APP" --network "$NETWORK" -p "${PORT}:80" \
 wait_for_config "$OLD_APP" || fail "the old container did not generate config.php"
 
 echo "==> Installing Moodle 4.4"
-docker exec -u www-data "$OLD_APP" php /usr/share/nginx/html/moodle/admin/cli/install_database.php \
+docker exec -u www-data "$OLD_APP" php -d max_input_vars=5000 \
+    /usr/share/nginx/html/moodle/admin/cli/install_database.php \
     --agree-license \
     --lang=en \
     --adminuser="$ADMIN_USER" \
