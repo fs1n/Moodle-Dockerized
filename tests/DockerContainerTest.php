@@ -95,14 +95,11 @@ class DockerContainerTest extends TestCase
         $this->assertNotEmpty($matches, 'Should find PHP version in Dockerfile');
         
         $phpVersion = $matches[1];
-        // Support current stable PHP versions
-        $supportedVersions = ['8.1', '8.2', '8.3', '8.4'];
-        $this->assertContains($phpVersion, $supportedVersions, 
-            "PHP version {$phpVersion} should be in supported versions");
-        
-        // Additional check: version should be at least 8.1
-        $this->assertGreaterThanOrEqual('8.1', $phpVersion, 
-            'PHP version should be 8.1 or higher for Moodle compatibility');
+
+        // Moodle requires PHP 8.1 or newer. The exact version comes from the
+        // Dockerfile, so a future PHP update does not fail this test.
+        $this->assertTrue(version_compare($phpVersion, '8.1', '>='),
+            "PHP version {$phpVersion} should be 8.1 or higher for Moodle compatibility");
     }
 
     public function testMoodleVersionCompatibility()
