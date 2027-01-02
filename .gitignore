@@ -30,6 +30,11 @@ secring.*
 *.code-workspace
 *~
 
+# Editor files that can contain credentials (SFTP config, GitHub token)
+sftp-config.json
+sftp-config-alt*.json
+GitHub.sublime-settings
+
 # OS files
 .DS_Store
 Thumbs.db
