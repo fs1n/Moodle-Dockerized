@@ -173,7 +173,7 @@ docker run -d --name "$OLD_APP" --network "$NETWORK" -p "${PORT}:80" \
 wait_for_config "$OLD_APP" || fail "the old container did not generate config.php"
 
 echo "==> Installing Moodle 4.4"
-docker exec -T -u www-data "$OLD_APP" php /usr/share/nginx/html/moodle/admin/cli/install_database.php \
+docker exec -u www-data "$OLD_APP" php /usr/share/nginx/html/moodle/admin/cli/install_database.php \
     --agree-license \
     --lang=en \
     --adminuser="$ADMIN_USER" \
@@ -186,7 +186,7 @@ wait_for_http "$BASE_URL/login/index.php" || fail "the old site did not serve th
 echo "==> Creating a second user, a course, an enrolment and a file"
 docker cp tests/helpers/upgrade-seed.php "$OLD_APP:/tmp/upgrade-seed.php" >/dev/null
 docker cp "$UPLOAD_FILE" "$OLD_APP:/tmp/ult13-upgrade.bin" >/dev/null
-SEED_JSON="$(docker exec -T -u www-data "$OLD_APP" php /tmp/upgrade-seed.php seed /tmp/ult13-upgrade.bin)"
+SEED_JSON="$(docker exec -u www-data "$OLD_APP" php /tmp/upgrade-seed.php seed /tmp/ult13-upgrade.bin)"
 echo "Seed result: $SEED_JSON"
 COURSE_ID="$(json_field courseid <<<"$SEED_JSON")"
 FILE_URL="$(json_field fileurl <<<"$SEED_JSON")"
@@ -254,12 +254,12 @@ echo "5.3 refuses to serve the site until admin/cli/upgrade.php has run"
 
 echo "==> Running the Moodle upgrade"
 UPGRADE_EPOCH="$(date +%s)"
-docker exec -T -u www-data "$NEW_APP" php /usr/share/nginx/html/moodle/admin/cli/upgrade.php --non-interactive \
+docker exec -u www-data "$NEW_APP" php /usr/share/nginx/html/moodle/admin/cli/upgrade.php --non-interactive \
     || fail "admin/cli/upgrade.php failed"
 
 echo "==> Checking the upgraded site"
 docker cp tests/helpers/upgrade-seed.php "$NEW_APP:/tmp/upgrade-seed.php" >/dev/null
-CHECK_JSON="$(docker exec -T -u www-data "$NEW_APP" php /tmp/upgrade-seed.php check)" \
+CHECK_JSON="$(docker exec -u www-data "$NEW_APP" php /tmp/upgrade-seed.php check)" \
     || fail "the upgraded site could not read the sample data"
 echo "Check result: $CHECK_JSON"
 CHECK_RELEASE="$(json_field release <<<"$CHECK_JSON")"
@@ -298,7 +298,7 @@ echo "Upgraded site: Moodle $CHECK_RELEASE, both users log in, course and enrolm
 echo "==> Checking that cron runs after the upgrade"
 EXECUTED_TASKS=0
 for _ in $(seq 1 90); do
-    EXECUTED_TASKS="$(docker exec -T -u www-data "$NEW_APP" php /tmp/upgrade-seed.php scheduled-runtime "$UPGRADE_EPOCH" 2>/dev/null | tr -d '\r' || true)"
+    EXECUTED_TASKS="$(docker exec -u www-data "$NEW_APP" php /tmp/upgrade-seed.php scheduled-runtime "$UPGRADE_EPOCH" 2>/dev/null | tr -d '\r' || true)"
     if [ "${EXECUTED_TASKS:-0}" -gt 0 ]; then
         break
     fi
@@ -307,7 +307,7 @@ done
 [ "${EXECUTED_TASKS:-0}" -gt 0 ] || fail "no scheduled task ran after the upgrade"
 echo "Scheduled tasks executed by cron: $EXECUTED_TASKS"
 
-ROOT_OWNED="$(docker exec -T "$NEW_APP" find /usr/share/nginx/html/moodledata -user root -print -quit)"
+ROOT_OWNED="$(docker exec "$NEW_APP" find /usr/share/nginx/html/moodledata -user root -print -quit)"
 [ -z "$ROOT_OWNED" ] || fail "cron left root-owned files in moodledata: $ROOT_OWNED"
 
 echo
