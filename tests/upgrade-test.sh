@@ -297,6 +297,7 @@ esac
 [ "$CHECK_FILEEXIST" = "True" ] || fail "the uploaded file is missing after the upgrade"
 [ "$CHECK_FILESIZE" = "$UPLOAD_SIZE" ] || fail "the uploaded file has $CHECK_FILESIZE bytes, expected $UPLOAD_SIZE"
 
+rm -f "$ADMIN_JAR" "$STUDENT_JAR"
 http_login "$ADMIN_USER" "$ADMIN_PASS" "$ADMIN_JAR" new-admin \
     || fail "the upgraded site rejected the admin login"
 http_login "$STUDENT_USER" "$STUDENT_PASS" "$STUDENT_JAR" new-student \
