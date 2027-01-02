@@ -9,97 +9,168 @@ class WorkflowTest extends TestCase
         $workflowPath = __DIR__ . '/../.github/workflows/scheduled-version-check.yml';
         $this->assertFileExists($workflowPath, 'Scheduled version check workflow should exist');
     }
-    
-    public function testScheduledVersionCheckWorkflowHasPermissions()
+
+    public function testScheduledVersionCheckWorkflowHasMinimalPermissions()
     {
         $workflowPath = __DIR__ . '/../.github/workflows/scheduled-version-check.yml';
         $content = file_get_contents($workflowPath);
-        
-        // Check that permissions are defined
-        $this->assertStringContainsString('permissions:', $content, 'Workflow should have permissions section');
-        $this->assertStringContainsString('issues: write', $content, 'Workflow should have issues write permission');
-        $this->assertStringContainsString('contents: write', $content, 'Workflow should have contents write permission for badge updates');
+
+        $this->assertStringContainsString('permissions:', $content, 'Workflow should have a permissions section');
+        $this->assertStringContainsString('contents: read', $content, 'Workflow should only read contents');
+        $this->assertStringContainsString('issues: write', $content, 'Workflow should be able to write issues');
+        $this->assertStringNotContainsString('contents: write', $content, 'Workflow must not write contents');
     }
-    
+
+    public function testScheduledVersionCheckUsesTheUpdateScriptAndDoesNotPush()
+    {
+        $workflowPath = __DIR__ . '/../.github/workflows/scheduled-version-check.yml';
+        $content = file_get_contents($workflowPath);
+
+        $this->assertStringContainsString('./scripts/update-versions.sh check', $content,
+            'Workflow should use the version script');
+        $this->assertStringNotContainsString('git push', $content, 'Workflow must not push');
+        $this->assertStringNotContainsString('Commit badge updates', $content,
+            'Workflow must not commit README badges');
+    }
+
+    public function testScheduledVersionCheckManualRunsReportByDefault()
+    {
+        $workflowPath = __DIR__ . '/../.github/workflows/scheduled-version-check.yml';
+        $content = file_get_contents($workflowPath);
+
+        $this->assertStringContainsString('post_issue:', $content, 'Manual runs should have a post_issue input');
+        $this->assertMatchesRegularExpression('/post_issue:.*?default: false/s', $content,
+            'Manual runs should default to report only');
+        $this->assertStringContainsString("context.eventName === 'schedule'", $content,
+            'Scheduled runs should post the issue');
+        $this->assertStringContainsString('Report only', $content,
+            'Manual runs should report the issue they would post');
+    }
+
+    public function testPullRequestWorkflowOnlyRunsPhpUnit()
+    {
+        $workflowPath = __DIR__ . '/../.github/workflows/test-and-update.yml';
+        $content = file_get_contents($workflowPath);
+
+        $this->assertStringContainsString('pull_request:', $content, 'Workflow should run on pull requests');
+        $this->assertStringContainsString('Run PHPUnit tests', $content, 'Pull requests should run PHPUnit');
+        $this->assertStringContainsString("if: github.event_name == 'pull_request'", $content,
+            'The PHPUnit job should be limited to pull requests');
+        $this->assertStringContainsString("if: github.event_name == 'workflow_dispatch'", $content,
+            'The update job should be manual only');
+        $this->assertStringContainsString('Run the install test on the updated files', $content,
+            'The install test should run on updated files during a manual run');
+    }
+
+    public function testManualUpdateAppliesVersionsBeforeTestingAndCreatingPullRequest()
+    {
+        $workflowPath = __DIR__ . '/../.github/workflows/test-and-update.yml';
+        $content = file_get_contents($workflowPath);
+
+        $apply = strpos($content, 'Apply the requested versions with the update script');
+        $test = strpos($content, 'Run the install test on the updated files');
+        $pullRequest = strpos($content, 'Create Pull Request');
+
+        $this->assertNotFalse($apply, 'The manual workflow should apply requested versions');
+        $this->assertNotFalse($test, 'The manual workflow should run the install test');
+        $this->assertNotFalse($pullRequest, 'The manual workflow should create a pull request');
+        $this->assertLessThan($test, $apply, 'Versions should be applied before the install test');
+        $this->assertLessThan($pullRequest, $test, 'The install test should pass before the pull request is created');
+    }
+
     public function testVersionExtractionWorks()
     {
         $dockerfilePath = __DIR__ . '/../Dockerfile';
         $content = file_get_contents($dockerfilePath);
-        
-        // Test PHP version extraction
+
         preg_match('/php(\d+\.\d+)/', $content, $phpMatches);
         $this->assertNotEmpty($phpMatches, 'Should be able to extract PHP version from Dockerfile');
-        
-        // Test Moodle version extraction  
+
         preg_match('/stable(\d+)/', $content, $moodleMatches);
         $this->assertNotEmpty($moodleMatches, 'Should be able to extract Moodle version from Dockerfile');
     }
-    
-    public function testVersionBadgesExist()
+
+    public function testVersionBadgesExistAndMatchTheDockerfile()
     {
         $readmePath = __DIR__ . '/../README.md';
         $content = file_get_contents($readmePath);
-        
-        // Check that version badges are present
+
         $this->assertStringContainsString('![PHP Version]', $content, 'README should contain PHP version badge');
         $this->assertStringContainsString('![Moodle Version]', $content, 'README should contain Moodle version badge');
         $this->assertStringContainsString('![Database Support]', $content, 'README should contain database support badge');
-        
-        // Check badge URLs
+
         $this->assertStringContainsString('https://img.shields.io/badge/PHP-', $content, 'PHP badge should use shields.io');
         $this->assertStringContainsString('https://img.shields.io/badge/Moodle-', $content, 'Moodle badge should use shields.io');
         $this->assertStringContainsString('https://img.shields.io/badge/Database-', $content, 'Database badge should use shields.io');
-        
-        // Verify current versions in badges match Dockerfile
-        $dockerfilePath = __DIR__ . '/../Dockerfile';
-        $dockerfileContent = file_get_contents($dockerfilePath);
-        
+
+        $dockerfileContent = file_get_contents(__DIR__ . '/../Dockerfile');
+
         preg_match('/php(\d+\.\d+)/', $dockerfileContent, $phpMatches);
-        if (!empty($phpMatches)) {
-            $expectedPhpVersion = $phpMatches[1];
-            $this->assertStringContainsString("PHP-{$expectedPhpVersion}-blue", $content, 
-                "README PHP badge should show current PHP version {$expectedPhpVersion}");
-        }
-        
+        $this->assertNotEmpty($phpMatches, 'Should find the PHP version in the Dockerfile');
+        $this->assertStringContainsString("PHP-{$phpMatches[1]}-blue", $content,
+            "README PHP badge should show the current PHP version {$phpMatches[1]}");
+
         preg_match('/stable(\d+)/', $dockerfileContent, $moodleMatches);
-        if (!empty($moodleMatches)) {
-            $moodleVersion = $moodleMatches[1];
-            // Convert to display format
-            $moodleDisplay = $moodleVersion === '404' ? '4.4_LTS' : $moodleVersion;
-            $this->assertStringContainsString("Moodle-{$moodleDisplay}-green", $content, 
-                "README Moodle badge should show current Moodle version {$moodleDisplay}");
+        $this->assertNotEmpty($moodleMatches, 'Should find the Moodle version in the Dockerfile');
+        $code = (int)$moodleMatches[1];
+        $display = intdiv($code, 100) . '.' . ($code % 100);
+        $this->assertStringContainsString("Moodle-{$display}-green", $content,
+            "README Moodle badge should show the current Moodle release {$display}");
+    }
+
+    public function testUpdateScriptHasNoOldFallbackRulesOrRemovedCommands()
+    {
+        $scriptPath = __DIR__ . '/../scripts/update-versions.sh';
+        $content = file_get_contents($scriptPath);
+
+        $this->assertStringNotContainsString('update-bleeding-edge', $content,
+            'The removed update-bleeding-edge command should not come back');
+        $this->assertStringNotContainsString('get_bleeding_edge', $content,
+            'The removed bleeding edge helpers should not come back');
+        $this->assertStringNotContainsString('Default to 8.3', $content,
+            'The script must not fall back to a hard-coded PHP version');
+        $this->assertStringNotContainsString("stable404", $content,
+            'The script must not fall back to a hard-coded Moodle version');
+        $this->assertStringContainsString('git ls-remote --tags', $content,
+            'Moodle versions should come from the Moodle tags');
+        $this->assertStringContainsString('PHP version:', $content,
+            'PHP versions should come from the Moodle release notes');
+    }
+
+    public function testReadmeDocumentsAllMoodleSettingsAndUpgradeNotes()
+    {
+        $readmePath = __DIR__ . '/../README.md';
+        $content = file_get_contents($readmePath);
+
+        $settings = [
+            'MOODLE_DB_TYPE',
+            'MOODLE_DB_HOST',
+            'MOODLE_DB_PORT',
+            'MOODLE_DB_NAME',
+            'MOODLE_DB_USER',
+            'MOODLE_DB_PASSWORD',
+            'MOODLE_DB_PREFIX',
+            'MOODLE_WWW_ROOT',
+            'MOODLE_DATA_ROOT',
+        ];
+
+        foreach ($settings as $setting) {
+            $this->assertStringContainsString($setting, $content, "README should document {$setting}");
+            $this->assertStringContainsString("{$setting}_FILE", $content, "README should document {$setting}_FILE");
         }
+
+        $this->assertStringContainsString('MySQL 8.4', $content, 'README should mention MySQL 8.4');
+        $this->assertStringContainsString('MariaDB 11.4', $content, 'README should mention MariaDB 11.4');
+        $this->assertStringContainsString('ghlix/moodle-dockerized:latest', $content,
+            'README should mention the old image for the upgrade');
+        $this->assertStringContainsString('untested', $content, 'The upgrade path should be marked as untested');
+        $this->assertStringContainsString('60 days', $content,
+            'README should explain that GitHub disables scheduled workflows after 60 days');
     }
-    
-    public function testWorkflowHasErrorHandling()
+
+    public function testComposerLicenseMatchesTheRepositoryLicense()
     {
-        $workflowPath = __DIR__ . '/../.github/workflows/scheduled-version-check.yml';
-        $content = file_get_contents($workflowPath);
-        
-        // Check for timeout settings to prevent hanging
-        $this->assertStringContainsString('--connect-timeout', $content, 'Workflow should have connection timeout');
-        $this->assertStringContainsString('--max-time', $content, 'Workflow should have max time limit');
-        
-        // Check for fallback logic
-        $this->assertStringContainsString('echo ""', $content, 'Workflow should have fallback for empty API responses');
-    }
-    
-    public function testWorkflowVersionComparisonLogic()
-    {
-        $workflowPath = __DIR__ . '/../.github/workflows/scheduled-version-check.yml';
-        $content = file_get_contents($workflowPath);
-        
-        // Check that the workflow uses proper variable expansion in comparisons
-        // The bug was using single quotes around variables which treats them as literals
-        $this->assertStringContainsString('"$CURRENT_PHP" != "$LATEST_PHP"', $content, 
-            'PHP comparison should use double quotes for variable expansion');
-        $this->assertStringContainsString('"$CURRENT_MOODLE" != "$LATEST_MOODLE"', $content, 
-            'Moodle comparison should use double quotes for variable expansion');
-            
-        // Ensure we don't have the buggy literal string comparison
-        $this->assertStringNotContainsString('\'$CURRENT_PHP\' != \'$LATEST_PHP\'', $content, 
-            'Should not use single quotes around variables (causes literal comparison bug)');
-        $this->assertStringNotContainsString('\'$CURRENT_MOODLE\' != \'$LATEST_MOODLE\'', $content, 
-            'Should not use single quotes around variables (causes literal comparison bug)');
+        $composer = json_decode(file_get_contents(__DIR__ . '/../composer.json'), true);
+        $this->assertSame('Apache-2.0', $composer['license'], 'composer.json should use Apache-2.0');
     }
 }

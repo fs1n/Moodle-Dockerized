@@ -1,280 +1,229 @@
-#!/bin/bash
+#!/usr/bin/env bash
+#
+# Version check and update for Moodle-Dockerized.
+#
+# This is the only place in the repository that knows how to find, compare
+# and apply PHP and Moodle versions.
 
-# Version Update Script for Moodle-Dockerized
-# This script helps check for new versions and update the Dockerfile
+set -euo pipefail
 
-set -e
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_ROOT}"
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+die() {
+    echo "Error: $*" >&2
+    exit 1
+}
 
-echo -e "${BLUE}=== Moodle-Dockerized Version Checker ===${NC}"
+usage() {
+    cat <<'EOF'
+Usage: ./scripts/update-versions.sh COMMAND [php] [moodle]
 
-# Function to get latest PHP version
-get_latest_php_version() {
-    # Get latest stable PHP version, but prefer 8.3 over 8.4 for stability
-    local latest=$(curl -s "https://www.php.net/releases/active" | grep -oP 'PHP \K8\.\d+' | sort -V | tail -1 2>/dev/null)
-    # If 8.4 is latest but we want to be conservative, return 8.3
-    if [[ "$latest" == "8.4" ]]; then
-        echo "8.3"  # More stable choice
-    else
-        echo "${latest:-8.3}"  # Default to 8.3 if nothing found
+Commands:
+  check              Read the current versions from the Dockerfile and compare
+                     them with the latest Moodle release and the PHP version
+                     that release supports. No update is reported when the
+                     current version is equal to or newer than the latest one.
+  update [php] [moodle]
+                     Write the requested versions to the Dockerfile,
+                     supervisord.conf and the README badges. Without arguments
+                     the detected latest versions are used. A missing PHP
+                     version is taken from the release notes of the requested
+                     Moodle version. Downgrades and malformed versions are
+                     refused.
+  help               Show this help.
+
+Version sources:
+  - Moodle: the highest final tag vX.Y.Z of https://github.com/moodle/moodle,
+    written as XYY (for example 5.3.2 is 503).
+  - PHP: the highest version on the "PHP version:" line of
+    https://raw.githubusercontent.com/moodle/devdocs/main/general/releases/X.Y.md
+    for that Moodle release.
+
+If a source cannot be read or parsed, the command fails with a non-zero exit
+status. There are no fallback versions.
+
+Examples:
+  ./scripts/update-versions.sh check
+  ./scripts/update-versions.sh update
+  ./scripts/update-versions.sh update 8.4 503
+EOF
+}
+
+get_current_php() {
+    local current
+    [ -f Dockerfile ] || die "Dockerfile not found in ${REPO_ROOT}"
+    current="$(grep -oE 'php[0-9]+\.[0-9]+' Dockerfile | head -n 1 | sed 's/^php//' || true)"
+    [ -n "$current" ] || die "cannot read the PHP version from Dockerfile"
+    printf '%s\n' "$current"
+}
+
+get_current_moodle() {
+    local current
+    [ -f Dockerfile ] || die "Dockerfile not found in ${REPO_ROOT}"
+    current="$(grep -oE 'stable[0-9]+' Dockerfile | head -n 1 | sed 's/^stable//' || true)"
+    [ -n "$current" ] || die "cannot read the Moodle version from Dockerfile"
+    printf '%s\n' "$current"
+}
+
+moodle_display() {
+    local code="$1"
+    printf '%d.%d\n' "$((10#${code} / 100))" "$((10#${code} % 100))"
+}
+
+get_latest_moodle() {
+    local tags latest major minor patch
+    tags="$(git ls-remote --tags --refs https://github.com/moodle/moodle 'refs/tags/v*' 2>/dev/null)" \
+        || die "cannot read Moodle tags from https://github.com/moodle/moodle"
+    latest="$(printf '%s\n' "$tags" \
+        | sed -nE 's#.*refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' \
+        | sort -V \
+        | tail -n 1)"
+    [ -n "$latest" ] || die "no final Moodle tag vX.Y.Z found at https://github.com/moodle/moodle"
+
+    IFS=. read -r major minor patch <<<"$latest"
+    if [ -z "$major" ] || [ -z "$minor" ] || [ -z "$patch" ]; then
+        die "cannot parse the Moodle tag '${latest}'"
     fi
+    printf '%d\n' "$((10#${major} * 100 + 10#${minor}))"
 }
 
-# Function to get latest Moodle LTS version
-get_latest_moodle_version() {
-    # Get latest Moodle version, but prefer LTS versions
-    local latest=$(curl -s "https://download.moodle.org/releases/latest/" | grep -oP 'stable\K\d+' | sort -n | tail -1 2>/dev/null)
-    # For now, prefer 4.x versions over 5.x for stability
-    if [[ "$latest" == "500" ]]; then
-        echo "404"  # Moodle 4.4 LTS is more stable
-    else
-        echo "${latest:-404}"  # Default to 404 if nothing found
+get_php_for_moodle() {
+    local code="$1" url document line php
+    url="https://raw.githubusercontent.com/moodle/devdocs/main/general/releases/$(moodle_display "$code").md"
+    document="$(curl -fsSL --connect-timeout 10 --max-time 30 "$url")" \
+        || die "cannot read the Moodle release notes at ${url}"
+    line="$(printf '%s\n' "$document" | grep -i -m 1 'PHP version:' || true)"
+    [ -n "$line" ] || die "no 'PHP version:' line in ${url}"
+    php="$(printf '%s\n' "$line" | grep -oE '[0-9]+\.[0-9]+' | sort -V | tail -n 1)"
+    [ -n "$php" ] || die "cannot parse the PHP version from ${url}"
+    printf '%s\n' "$php"
+}
+
+validate_php() {
+    [[ "$1" =~ ^[0-9]+\.[0-9]+$ ]] \
+        || die "invalid PHP version '$1' (expected X.Y, for example 8.4)"
+}
+
+validate_moodle() {
+    [[ "$1" =~ ^[1-9][0-9]{2,}$ ]] \
+        || die "invalid Moodle version '$1' (expected the release code, for example 503 for 5.3)"
+}
+
+version_gt() {
+    local left="$1" right="$2" highest
+    [ "$left" != "$right" ] || return 1
+    highest="$(printf '%s\n%s\n' "$left" "$right" | sort -V | tail -n 1)"
+    [ "$highest" = "$left" ]
+}
+
+update_files() {
+    local php="$1" moodle="$2" supervisor="docker/supervisor/supervisord.conf" display
+
+    [ -f Dockerfile ] || die "Dockerfile not found in ${REPO_ROOT}"
+    sed -i -E "s|php8\.[0-9]+|php${php}|g" Dockerfile
+    sed -i -E "s|/8\.[0-9]+/|/${php}/|g" Dockerfile
+    sed -i -E "s|stable[0-9]+|stable${moodle}|g" Dockerfile
+    sed -i -E "s|latest-[0-9]+|latest-${moodle}|g" Dockerfile
+
+    [ -f "$supervisor" ] || die "${supervisor} not found in ${REPO_ROOT}"
+    sed -i -E "s|php-fpm8\.[0-9]+|php-fpm${php}|g" "$supervisor"
+    sed -i -E "s|/etc/php/8\.[0-9]+/|/etc/php/${php}/|g" "$supervisor"
+
+    [ -f README.md ] || die "README.md not found in ${REPO_ROOT}"
+    display="$(moodle_display "$moodle")"
+    sed -i -E "s|PHP-[0-9]+\.[0-9]+-blue|PHP-${php}-blue|g" README.md
+    sed -i -E "s|Moodle-[^-]+-green|Moodle-${display}-green|g" README.md
+
+    printf 'Updated Dockerfile, %s and README badges.\n' "$supervisor"
+    printf 'PHP: %s\nMoodle: %s (badge %s)\n' "$php" "$moodle" "$display"
+}
+
+cmd_check() {
+    local current_php current_moodle latest_moodle latest_php
+    local php_update=false moodle_update=false update_available=false
+
+    current_php="$(get_current_php)"
+    current_moodle="$(get_current_moodle)"
+    latest_moodle="$(get_latest_moodle)"
+    latest_php="$(get_php_for_moodle "$latest_moodle")"
+
+    if version_gt "$latest_php" "$current_php"; then
+        php_update=true
     fi
-}
-
-# Function to get absolute latest versions (bleeding edge)
-get_bleeding_edge_php_version() {
-    curl -s "https://www.php.net/releases/active" | grep -oP 'PHP \K8\.\d+' | sort -V | tail -1 2>/dev/null || echo "8.3"
-}
-
-get_bleeding_edge_moodle_version() {
-    curl -s "https://download.moodle.org/releases/latest/" | grep -oP 'stable\K\d+' | sort -n | tail -1 2>/dev/null || echo "404"
-}
-
-# Function to get current versions from Dockerfile
-get_current_versions() {
-    if [[ -f "Dockerfile" ]]; then
-        CURRENT_PHP=$(grep -oP 'php\K8\.\d+' Dockerfile | head -1)
-        CURRENT_MOODLE=$(grep -oP 'stable\K\d+' Dockerfile | head -1)
-        echo -e "${BLUE}Current PHP version: ${CURRENT_PHP}${NC}"
-        echo -e "${BLUE}Current Moodle version: ${CURRENT_MOODLE}${NC}"
-    else
-        echo -e "${RED}Dockerfile not found!${NC}"
-        exit 1
+    if ((10#${latest_moodle} > 10#${current_moodle})); then
+        moodle_update=true
     fi
-}
-
-# Function to update Dockerfile
-update_dockerfile() {
-    local php_version=$1
-    local moodle_version=$2
-    
-    echo -e "${YELLOW}Updating Dockerfile...${NC}"
-    
-    # Backup original Dockerfile
-    cp Dockerfile Dockerfile.backup
-    
-    # Update PHP version - use | as delimiter to avoid conflicts with /
-    sed -i "s|php8\.[0-9]|php${php_version}|g" Dockerfile
-    sed -i "s|/8\.[0-9]/|/${php_version}/|g" Dockerfile
-    
-    # Update Moodle version
-    sed -i "s|stable[0-9]\+|stable${moodle_version}|g" Dockerfile
-    sed -i "s|latest-[0-9]\+|latest-${moodle_version}|g" Dockerfile
-    
-    echo -e "${GREEN}Dockerfile updated successfully!${NC}"
-    echo -e "${BLUE}Backup saved as Dockerfile.backup${NC}"
-    
-    # Update supervisord.conf with PHP version
-    echo -e "${YELLOW}Updating supervisord.conf...${NC}"
-    if [[ -f "docker/supervisor/supervisord.conf" ]]; then
-        # Backup original supervisord.conf
-        cp docker/supervisor/supervisord.conf docker/supervisor/supervisord.conf.backup
-        
-        # Update PHP-FPM version in supervisord.conf
-        sed -i "s|php-fpm8\.[0-9]|php-fpm${php_version}|g" docker/supervisor/supervisord.conf
-        sed -i "s|/etc/php/8\.[0-9]/|/etc/php/${php_version}/|g" docker/supervisor/supervisord.conf
-        
-        echo -e "${GREEN}supervisord.conf updated successfully!${NC}"
-        echo -e "${BLUE}Backup saved as docker/supervisor/supervisord.conf.backup${NC}"
-    else
-        echo -e "${RED}supervisord.conf not found!${NC}"
+    if [ "$php_update" = true ] || [ "$moodle_update" = true ]; then
+        update_available=true
     fi
-}
 
-# Function to run tests
-run_tests() {
-    echo -e "${YELLOW}Running tests...${NC}"
-    
-    if [[ -f "vendor/bin/phpunit" ]]; then
-        ./vendor/bin/phpunit --configuration phpunit.xml
-        if [[ $? -eq 0 ]]; then
-            echo -e "${GREEN}All tests passed!${NC}"
-            return 0
-        else
-            echo -e "${RED}Some tests failed!${NC}"
-            return 1
-        fi
+    printf 'Current PHP: %s\n' "$current_php"
+    printf 'Current Moodle: %s\n' "$current_moodle"
+    printf 'Latest PHP: %s\n' "$latest_php"
+    printf 'Latest Moodle: %s\n' "$latest_moodle"
+
+    if [ "$update_available" = true ]; then
+        printf 'Update available.\n'
     else
-        echo -e "${YELLOW}PHPUnit not found, skipping tests${NC}"
-        return 0
+        printf 'No update available.\n'
     fi
+
+    # Machine-readable values for the scheduled workflow.
+    printf 'current_php=%s\n' "$current_php"
+    printf 'current_moodle=%s\n' "$current_moodle"
+    printf 'latest_php=%s\n' "$latest_php"
+    printf 'latest_moodle=%s\n' "$latest_moodle"
+    printf 'php_update=%s\n' "$php_update"
+    printf 'moodle_update=%s\n' "$moodle_update"
+    printf 'update_available=%s\n' "$update_available"
 }
 
-# Function to build and test Docker image
-test_docker_build() {
-    local php_version=$1
-    local moodle_version=$2
-    
-    echo -e "${YELLOW}Testing Docker build...${NC}"
-    
-    # Build test image
-    docker build -t moodle-test:latest .
-    
-    if [[ $? -eq 0 ]]; then
-        echo -e "${GREEN}Docker build successful!${NC}"
-        
-        # Quick test - start container and check if it responds
-        echo -e "${YELLOW}Testing container startup...${NC}"
-        docker run -d --name moodle-test-container -p 8080:80 moodle-test:latest
-        
-        sleep 30  # Wait for startup
-        
-        if curl -f http://localhost:8080/moodle/ > /dev/null 2>&1; then
-            echo -e "${GREEN}Container test successful!${NC}"
-            docker stop moodle-test-container
-            docker rm moodle-test-container
-            return 0
-        else
-            echo -e "${RED}Container test failed!${NC}"
-            docker logs moodle-test-container
-            docker stop moodle-test-container
-            docker rm moodle-test-container
-            return 1
-        fi
-    else
-        echo -e "${RED}Docker build failed!${NC}"
-        return 1
+cmd_update() {
+    local php_arg="${1:-}" moodle_arg="${2:-}"
+    local current_php current_moodle
+
+    current_php="$(get_current_php)"
+    current_moodle="$(get_current_moodle)"
+
+    if [ -z "$moodle_arg" ]; then
+        moodle_arg="$(get_latest_moodle)"
     fi
+    validate_moodle "$moodle_arg"
+
+    if [ -z "$php_arg" ]; then
+        php_arg="$(get_php_for_moodle "$moodle_arg")"
+    fi
+    validate_php "$php_arg"
+
+    if version_gt "$current_php" "$php_arg"; then
+        die "refusing to downgrade PHP from ${current_php} to ${php_arg}"
+    fi
+    if ((10#${moodle_arg} < 10#${current_moodle})); then
+        die "refusing to downgrade Moodle from ${current_moodle} to ${moodle_arg}"
+    fi
+
+    update_files "$php_arg" "$moodle_arg"
 }
 
-# Main script logic
 main() {
-    case ${1:-"check"} in
-        "check")
-            echo -e "${BLUE}Checking current and latest versions...${NC}"
-            get_current_versions
-            
-            echo -e "${YELLOW}Checking latest PHP version...${NC}"
-            LATEST_PHP=$(get_latest_php_version)
-            echo -e "${YELLOW}Checking latest Moodle version...${NC}"
-            LATEST_MOODLE=$(get_latest_moodle_version)
-            
-            echo -e "${GREEN}Latest PHP version: ${LATEST_PHP}${NC}"
-            echo -e "${GREEN}Latest Moodle version: ${LATEST_MOODLE}${NC}"
-            
-            if [[ "$CURRENT_PHP" != "$LATEST_PHP" ]] || [[ "$CURRENT_MOODLE" != "$LATEST_MOODLE" ]]; then
-                echo -e "${YELLOW}Updates available!${NC}"
-                echo -e "${BLUE}Run './scripts/update-versions.sh update' to update${NC}"
-            else
-                echo -e "${GREEN}Everything is up to date!${NC}"
-            fi
+    case "${1:-check}" in
+        check)
+            cmd_check
             ;;
-            
-        "update")
-            PHP_VERSION=${2:-}
-            MOODLE_VERSION=${3:-}
-            
-            # If no versions specified, get latest stable (conservative)
-            if [[ -z "$PHP_VERSION" ]]; then
-                echo -e "${YELLOW}Getting latest stable PHP version...${NC}"
-                PHP_VERSION=$(get_latest_php_version)
-            fi
-            
-            if [[ -z "$MOODLE_VERSION" ]]; then
-                echo -e "${YELLOW}Getting latest stable Moodle version...${NC}"
-                MOODLE_VERSION=$(get_latest_moodle_version)
-            fi
-            
-            echo -e "${BLUE}Updating to PHP ${PHP_VERSION} and Moodle ${MOODLE_VERSION}...${NC}"
-            
-            update_dockerfile "$PHP_VERSION" "$MOODLE_VERSION"
-            
-            if run_tests; then
-                echo -e "${GREEN}Update completed successfully!${NC}"
-                echo -e "${BLUE}Changes made to Dockerfile:${NC}"
-                git diff --no-index --color=always Dockerfile.backup Dockerfile || true
-                echo -e "${BLUE}You can now commit the changes and create a new release.${NC}"
-                echo -e "${YELLOW}Commands to commit:${NC}"
-                echo "  git add Dockerfile"
-                echo "  git commit -m 'Update to PHP ${PHP_VERSION} and Moodle ${MOODLE_VERSION}'"
-            else
-                echo -e "${RED}Tests failed! Restoring backup...${NC}"
-                mv Dockerfile.backup Dockerfile
-                exit 1
-            fi
+        update)
+            shift
+            cmd_update "$@"
             ;;
-            
-        "update-bleeding-edge")
-            echo -e "${YELLOW}Using bleeding edge versions (latest available)...${NC}"
-            PHP_VERSION=${2:-$(get_bleeding_edge_php_version)}
-            MOODLE_VERSION=${3:-$(get_bleeding_edge_moodle_version)}
-            
-            echo -e "${BLUE}Updating to bleeding edge PHP ${PHP_VERSION} and Moodle ${MOODLE_VERSION}...${NC}"
-            echo -e "${RED}Warning: These are the latest versions and may not be fully stable!${NC}"
-            
-            update_dockerfile "$PHP_VERSION" "$MOODLE_VERSION"
-            
-            if run_tests; then
-                echo -e "${GREEN}Update completed successfully!${NC}"
-                echo -e "${BLUE}Changes made to Dockerfile:${NC}"
-                git diff --no-index --color=always Dockerfile.backup Dockerfile || true
-                echo -e "${BLUE}You can now commit the changes and create a new release.${NC}"
-                echo -e "${YELLOW}Commands to commit:${NC}"
-                echo "  git add Dockerfile"
-                echo "  git commit -m 'Update to bleeding edge PHP ${PHP_VERSION} and Moodle ${MOODLE_VERSION}'"
-            else
-                echo -e "${RED}Tests failed! Restoring backup...${NC}"
-                mv Dockerfile.backup Dockerfile
-                exit 1
-            fi
+        help | -h | --help)
+            usage
             ;;
-            
-        "test")
-            echo -e "${BLUE}Running full test suite...${NC}"
-            get_current_versions
-            
-            if run_tests && test_docker_build "$CURRENT_PHP" "$CURRENT_MOODLE"; then
-                echo -e "${GREEN}All tests passed!${NC}"
-            else
-                echo -e "${RED}Some tests failed!${NC}"
-                exit 1
-            fi
-            ;;
-            
-        "help"|*)
-            echo -e "${BLUE}Usage: $0 [command] [php_version] [moodle_version]${NC}"
-            echo ""
-            echo "Commands:"
-            echo "  check                 - Check for available updates (default)"
-            echo "  update                - Update to latest stable versions"
-            echo "  update-bleeding-edge  - Update to absolute latest versions (may be unstable)"
-            echo "  test                  - Run full test suite including Docker build"
-            echo "  help                  - Show this help message"
-            echo ""
-            echo "Examples:"
-            echo "  $0 check"
-            echo "  $0 update"
-            echo "  $0 update 8.3 404"
-            echo "  $0 update-bleeding-edge"
-            echo "  $0 update-bleeding-edge 8.4 500"
-            echo "  $0 test"
-            echo ""
-            echo "Version Strategy:"
-            echo "  - 'update' uses conservative/stable versions (PHP 8.3, Moodle 4.x)"
-            echo "  - 'update-bleeding-edge' uses absolute latest (PHP 8.4, Moodle 5.x)"
+        *)
+            usage >&2
+            exit 1
             ;;
     esac
 }
 
-# Create scripts directory if it doesn't exist
-mkdir -p scripts
-
-# Run main function with all arguments
 main "$@"
