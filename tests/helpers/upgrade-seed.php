@@ -9,7 +9,7 @@ require_once($CFG->libdir . '/enrollib.php');
 
 $command = $argv[1] ?? '';
 $studentuser = 'student';
-$studentpass = 'MoodleUlt13StudentPass';
+$studentpass = 'MoodleUlt13-StudentPass';
 $courseshortname = 'ult13upgrade';
 $filename = 'ult13-upgrade.bin';
 

@@ -25,9 +25,9 @@ NEW_DB="${PREFIX}-newdb"
 NEW_APP="${PREFIX}-newapp"
 
 ADMIN_USER="admin"
-ADMIN_PASS="MoodleUlt13AdminPass"
+ADMIN_PASS="MoodleUlt13-AdminPass"
 STUDENT_USER="student"
-STUDENT_PASS="MoodleUlt13StudentPass"
+STUDENT_PASS="MoodleUlt13-StudentPass"
 
 WORKDIR="$(mktemp -d)"
 UPLOAD_FILE="$WORKDIR/ult13-upgrade.bin"
