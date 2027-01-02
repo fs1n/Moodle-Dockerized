@@ -195,6 +195,7 @@ docker cp "$UPLOAD_FILE" "$OLD_APP:/tmp/ult13-upgrade.bin" >/dev/null
 SEED_JSON="$(docker exec -u www-data "$OLD_APP" php /tmp/upgrade-seed.php seed /tmp/ult13-upgrade.bin)"
 echo "Seed result: $SEED_JSON"
 COURSE_ID="$(json_field courseid <<<"$SEED_JSON")"
+DRAFT_ITEM="$(json_field draftitemid <<<"$SEED_JSON")"
 FILE_URL="$(json_field fileurl <<<"$SEED_JSON")"
 
 echo "==> Checking the old site before the upgrade"
@@ -266,7 +267,7 @@ docker exec -u www-data "$NEW_APP" php /usr/share/nginx/html/moodle/admin/cli/up
 
 echo "==> Checking the upgraded site"
 docker cp tests/helpers/upgrade-seed.php "$NEW_APP:/tmp/upgrade-seed.php" >/dev/null
-CHECK_JSON="$(docker exec -u www-data "$NEW_APP" php /tmp/upgrade-seed.php check)" \
+CHECK_JSON="$(docker exec -u www-data "$NEW_APP" php /tmp/upgrade-seed.php check "$DRAFT_ITEM")" \
     || fail "the upgraded site could not read the sample data"
 echo "Check result: $CHECK_JSON"
 CHECK_RELEASE="$(json_field release <<<"$CHECK_JSON")"

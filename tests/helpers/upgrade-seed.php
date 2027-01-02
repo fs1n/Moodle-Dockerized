@@ -6,6 +6,7 @@ require_once($CFG->libdir . '/clilib.php');
 require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->dirroot . '/user/lib.php');
 require_once($CFG->libdir . '/enrollib.php');
+require_once($CFG->libdir . '/filelib.php');
 
 $command = $argv[1] ?? '';
 $studentuser = 'student';
@@ -70,13 +71,14 @@ switch ($command) {
             $manual->enrol_user($instance, $studentid, $studentroleid);
         }
 
-        $coursecontext = context_course::instance($course->id);
+        $usercontext = context_user::instance($admin->id);
+        $draftitemid = file_get_unused_draft_itemid();
         $fs = get_file_storage();
         $fs->create_file_from_pathname([
-            'contextid' => $coursecontext->id,
-            'component' => 'course',
-            'filearea' => 'summary',
-            'itemid' => 0,
+            'contextid' => $usercontext->id,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => $draftitemid,
             'filepath' => '/',
             'filename' => $filename,
             'userid' => $admin->id,
@@ -89,8 +91,9 @@ switch ($command) {
             'courseshortname' => $course->shortname,
             'studentid' => (int)$studentid,
             'studentusername' => $studentuser,
-            'coursecontextid' => (int)$coursecontext->id,
-            'fileurl' => $CFG->wwwroot . '/pluginfile.php/' . $coursecontext->id . '/course/summary/0/' . $filename,
+            'usercontextid' => (int)$usercontext->id,
+            'draftitemid' => (int)$draftitemid,
+            'fileurl' => $CFG->wwwroot . '/draftfile.php/' . $usercontext->id . '/user/draft/' . $draftitemid . '/' . $filename,
         ]);
         break;
 
@@ -103,9 +106,10 @@ switch ($command) {
             'enrolid' => $instance->id,
             'userid' => $student->id,
         ]);
-        $coursecontext = context_course::instance($course->id);
+        $draftitemid = (int)($argv[2] ?? 0);
+        $usercontext = context_user::instance($admin->id);
         $fs = get_file_storage();
-        $file = $fs->get_file($coursecontext->id, 'course', 'summary', 0, '/', $filename);
+        $file = $draftitemid ? $fs->get_file($usercontext->id, 'user', 'draft', $draftitemid, '/', $filename) : false;
         echo json_encode([
             'release' => $CFG->release,
             'version' => $CFG->version,
@@ -116,8 +120,9 @@ switch ($command) {
             'fileexist' => (bool)$file,
             'filesize' => $file ? $file->get_filesize() : 0,
             'filecontenthash' => $file ? $file->get_contenthash() : '',
-            'coursecontextid' => (int)$coursecontext->id,
-            'fileurl' => $CFG->wwwroot . '/pluginfile.php/' . $coursecontext->id . '/course/summary/0/' . $filename,
+            'usercontextid' => (int)$usercontext->id,
+            'draftitemid' => (int)$draftitemid,
+            'fileurl' => $CFG->wwwroot . '/draftfile.php/' . $usercontext->id . '/user/draft/' . $draftitemid . '/' . $filename,
         ]);
         break;
 
