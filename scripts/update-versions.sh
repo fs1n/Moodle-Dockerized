@@ -27,7 +27,7 @@ Commands:
                      current version is equal to or newer than the latest one.
   update [php] [moodle]
                      Write the requested versions to the Dockerfile,
-                     supervisord.conf and the README badges. Without arguments
+                     supervisord.conf and the README. Without arguments
                      the detected latest versions are used. A missing PHP
                      version is taken from the release notes of the requested
                      Moodle version. Downgrades and malformed versions are
@@ -135,8 +135,10 @@ update_files() {
     display="$(moodle_display "$moodle")"
     sed -i -E "s|PHP-[0-9]+\.[0-9]+-blue|PHP-${php}-blue|g" README.md
     sed -i -E "s|Moodle-[^-]+-green|Moodle-${display}-green|g" README.md
+    sed -i -E "s|The image contains Moodle [0-9]+\.[0-9]+ and PHP [0-9]+\.[0-9]+\.|The image contains Moodle ${display} and PHP ${php}.|g" README.md
+    sed -i -E "s|ghlix/moodle-dockerized:v[0-9]+\.[0-9]+|ghlix/moodle-dockerized:v${display}|g" README.md
 
-    printf 'Updated Dockerfile, %s and README badges.\n' "$supervisor"
+    printf 'Updated Dockerfile, %s and README.\n' "$supervisor"
     printf 'PHP: %s\nMoodle: %s (badge %s)\n' "$php" "$moodle" "$display"
 }
 

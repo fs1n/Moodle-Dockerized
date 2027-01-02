@@ -6,6 +6,7 @@ cd "$REPO_ROOT"
 
 PORT="${MOODLE_TEST_PORT:-8080}"
 BASE_URL="http://127.0.0.1:${PORT}"
+export MOODLE_APP_PORT="$PORT"
 export MOODLE_WWW_ROOT="$BASE_URL"
 
 COMPOSE=(docker compose --env-file /dev/null -f docker-compose.yml -p moodle-ult6-test)

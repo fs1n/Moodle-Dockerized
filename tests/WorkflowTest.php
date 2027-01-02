@@ -118,6 +118,40 @@ class WorkflowTest extends TestCase
             "README Moodle badge should show the current Moodle release {$display}");
     }
 
+    public function testReadmeTextVersionsMatchTheDockerfile()
+    {
+        $readme = file_get_contents(__DIR__ . '/../README.md');
+        $dockerfile = file_get_contents(__DIR__ . '/../Dockerfile');
+
+        preg_match('/php(\d+\.\d+)/', $dockerfile, $phpMatches);
+        $this->assertNotEmpty($phpMatches, 'Should find the PHP version in the Dockerfile');
+
+        preg_match('/stable(\d+)/', $dockerfile, $moodleMatches);
+        $this->assertNotEmpty($moodleMatches, 'Should find the Moodle version in the Dockerfile');
+        $code = (int)$moodleMatches[1];
+        $display = intdiv($code, 100) . '.' . ($code % 100);
+
+        $this->assertStringContainsString(
+            "The image contains Moodle {$display} and PHP {$phpMatches[1]}.",
+            $readme,
+            'README text should name the current Moodle and PHP versions'
+        );
+        $this->assertStringContainsString("ghlix/moodle-dockerized:v{$display}", $readme,
+            'README release tag should follow the current Moodle release');
+    }
+
+    public function testPullRequestWorkflowReadsPhpVersionFromTheDockerfile()
+    {
+        $content = file_get_contents(__DIR__ . '/../.github/workflows/test-and-update.yml');
+
+        $this->assertStringContainsString('Read the PHP version from the Dockerfile', $content,
+            'The PHPUnit job should read the PHP version from the Dockerfile');
+        $this->assertStringContainsString('php-version: ${{ steps.dockerfile.outputs.php }}', $content,
+            'setup-php should use the version read from the Dockerfile');
+        $this->assertStringNotContainsString("php-version: '8.4'", $content,
+            'The PHPUnit job should not pin a PHP version');
+    }
+
     public function testUpdateScriptHasNoOldFallbackRulesOrRemovedCommands()
     {
         $scriptPath = __DIR__ . '/../scripts/update-versions.sh';

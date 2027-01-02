@@ -33,7 +33,7 @@ Create a `.env` file with two random database passwords. Compose refuses to star
 chmod 600 .env
 ```
 
-`.env` is ignored by git. If you change the published port, also set `MOODLE_WWW_ROOT` to the URL users will open, for example `MOODLE_WWW_ROOT=http://localhost:9000`.
+`.env` is ignored by git. Set `MOODLE_APP_PORT` to publish the web server on another port (default `8080`). If you change the port, also set `MOODLE_WWW_ROOT` to the URL users will open, for example `MOODLE_APP_PORT=9000` and `MOODLE_WWW_ROOT=http://localhost:9000`.
 
 Build the image and start the application and its MariaDB database:
 
@@ -99,7 +99,7 @@ The shipped Compose file uses MariaDB 11.4. To use MySQL 8.4 instead, replace th
 
 The script reads Moodle's latest final tag `vX.Y.Z` from <https://github.com/moodle/moodle> and reports it as `XYY` (Moodle 5.3.2 is `503`). It reads the supported PHP version from the "PHP version:" line of the matching file in <https://github.com/moodle/devdocs/tree/main/general/releases>. If a source cannot be read or parsed, the script exits non-zero with a clear message. It has no fallback versions.
 
-`update` refuses downgrades and malformed version values. It updates the Dockerfile, `docker/supervisor/supervisord.conf` and the README badges.
+`update` refuses downgrades and malformed version values. It updates the Dockerfile, `docker/supervisor/supervisord.conf` and the README (badges and current version text).
 
 The `Scheduled Version Check` workflow runs every Monday. A scheduled run opens or updates an issue with the label `version-update` when a newer version exists; it does not push to the repository. A manual run reports only by default, including the issue it would post. Set the `post_issue` input to `true` to post from a manual run.
 

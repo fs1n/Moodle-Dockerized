@@ -3,7 +3,7 @@ services:
     build: .
     image: ${MOODLE_IMAGE:-moodle-dockerized:latest}
     ports:
-      - "8080:80"
+      - "${MOODLE_APP_PORT:-8080}:80"
     environment:
       MOODLE_DB_TYPE: mariadb
       MOODLE_DB_HOST: db

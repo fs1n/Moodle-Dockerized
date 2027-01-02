@@ -31,10 +31,21 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
+    - name: Read the PHP version from the Dockerfile
+      id: dockerfile
+      run: |
+        set -euo pipefail
+        php="$(grep -oE 'php[0-9]+\.[0-9]+' Dockerfile | head -n 1 | sed 's/^php//' || true)"
+        if [ -z "$php" ]; then
+          echo "Cannot read the PHP version from the Dockerfile" >&2
+          exit 1
+        fi
+        echo "php=${php}" >> "$GITHUB_OUTPUT"
+
     - name: Set up PHP
       uses: shivammathur/setup-php@v2
       with:
-        php-version: '8.4'
+        php-version: ${{ steps.dockerfile.outputs.php }}
         tools: composer
         coverage: none
 
