@@ -163,7 +163,10 @@ class WorkflowTest extends TestCase
         $this->assertStringContainsString('MariaDB 11.4', $content, 'README should mention MariaDB 11.4');
         $this->assertStringContainsString('ghlix/moodle-dockerized:latest', $content,
             'README should mention the old image for the upgrade');
-        $this->assertStringContainsString('untested', $content, 'The upgrade path should be marked as untested');
+        $this->assertStringContainsString('## Upgrading from the old 4.4 image', $content,
+            'README should document the tested upgrade from the old 4.4 image');
+        $this->assertStringContainsString('### What the test did not cover', $content,
+            'README should list what the upgrade test did not cover');
         $this->assertStringContainsString('60 days', $content,
             'README should explain that GitHub disables scheduled workflows after 60 days');
     }

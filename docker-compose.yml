@@ -1,7 +1,7 @@
 services:
   app:
     build: .
-    image: moodle-dockerized:latest
+    image: ${MOODLE_IMAGE:-moodle-dockerized:latest}
     ports:
       - "8080:80"
     environment:

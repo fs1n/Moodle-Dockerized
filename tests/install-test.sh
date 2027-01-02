@@ -65,10 +65,20 @@ MOODLE_DB_PASSWORD="$(random_password)"
 MOODLE_DB_ROOT_PASSWORD="$(random_password)"
 export MOODLE_DB_PASSWORD MOODLE_DB_ROOT_PASSWORD
 
-echo "==> Building the image and starting MariaDB"
+echo "==> Preparing the application image"
 "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-"${COMPOSE[@]}" build --pull
-"${COMPOSE[@]}" up -d
+UP_ARGS=()
+if [ -n "${MOODLE_TEST_IMAGE:-}" ]; then
+    export MOODLE_IMAGE="$MOODLE_TEST_IMAGE"
+    echo "==> Pulling the published image $MOODLE_TEST_IMAGE"
+    "${COMPOSE[@]}" pull app
+    UP_ARGS+=(--no-build)
+else
+    echo "==> Building the image from this checkout"
+    "${COMPOSE[@]}" build --pull
+fi
+echo "==> Starting MariaDB and the application"
+"${COMPOSE[@]}" up -d "${UP_ARGS[@]}"
 
 echo "==> Waiting for the container to generate config.php"
 config_ready=

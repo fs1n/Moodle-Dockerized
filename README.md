@@ -105,28 +105,34 @@ The `Scheduled Version Check` workflow runs every Monday. A scheduled run opens 
 
 GitHub automatically disables scheduled workflows in a public repository after 60 days without repository activity. To switch the check on again, open the repository's **Actions** tab, select **Scheduled Version Check** and click **Enable workflow**. You can then use **Run workflow** with `post_issue` left at `false` to check the result before posting an issue. See [Disabling and enabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).
 
-## Upgrading from the old 4.4 image (untested)
+## Upgrading from the old 4.4 image
 
-The old image `ghlix/moodle-dockerized:latest` (August 2025) ran Moodle 4.4 on PHP 8.3. Its Dockerfile in git history placed:
+The old image `ghlix/moodle-dockerized:latest` (August 2025) ran Moodle 4.4 on PHP 8.2. Its Dockerfile in git history placed:
 
 - Moodle code in `/usr/share/nginx/html/moodle`
 - `config.php` in `/usr/share/nginx/html/moodle/config.php`
 - the data directory in `/usr/share/nginx/html/moodledata`
 - the site at `/` on port 80
 
-This upgrade path has **not been tested**. Back up the database and the data directory first. Moodle 5.3 requires MySQL 8.4 or MariaDB 11.4, so upgrade the database server before starting the new image. Upgrading from Moodle 4.4 is allowed; see the [Moodle 5.3 release notes](https://moodledev.io/general/releases/5.3).
+`tests/upgrade-test.sh` runs this upgrade end to end on a test machine. It installs the pinned old image (`ghlix/moodle-dockerized@sha256:864c7ba04babc77fcb4070df0cd6c665b1802cf7739e17f98ab3a49a09b0d74c`) with MariaDB 10.11, creates a second user, a course, an enrolment and an uploaded file, dumps the database into MariaDB 11.4, starts the image from this branch with the old data directory, and runs `admin/cli/upgrade.php`. It then checks that Moodle reports 5.3, that both users log in, that the course, enrolment and file survived, and that cron runs. Run it with:
+
+```bash
+aio-test ./tests/upgrade-test.sh
+```
+
+Do not copy the old `config.php`: the new entrypoint writes a fresh one from the `MOODLE_*` settings. Back up the database and the data directory before you start.
 
 1. Stop the old container. Back up the database and the old data directory.
-2. Upgrade the database server to MySQL 8.4 or MariaDB 11.4 and restore the backup there.
-3. Make the old data directory available to the new container. If it was a bind mount, temporarily replace the `moodledata` volume in `docker-compose.yml` with that host path:
+2. Upgrade the database server to MariaDB 11.4 or MySQL 8.4. The test dumped the 4.4 database and restored the dump into MariaDB 11.4; an in-place MariaDB upgrade was not tested.
+3. Make the old data directory available to the new container. The new image uses the same path as the old one, so a bind mount of the old `moodledata` works. To replace the `moodledata` volume in `docker-compose.yml` temporarily:
 
    ```yaml
    volumes:
      - /path/to/old/moodledata:/usr/share/nginx/html/moodledata
    ```
 
-   If it was inside an old container or volume, copy it out with `docker cp` or `docker run --rm -v ...` first.
-4. Create `.env` with the new database settings. Do not copy the old `config.php`: the new entrypoint writes a fresh one from the `MOODLE_*` settings. Set `MOODLE_WWW_ROOT` to the URL the old site used, or to the new URL if you are changing it.
+   If the data directory was inside an old container or volume, copy it out with `docker cp` or `docker run --rm -v ...` first.
+4. Create `.env` with the new database settings. Set `MOODLE_WWW_ROOT` to the URL the old site used, or to the new URL if you are changing it.
 5. Start the new image and run the Moodle upgrade:
 
    ```bash
@@ -135,7 +141,41 @@ This upgrade path has **not been tested**. Back up the database and the data dir
      /usr/share/nginx/html/moodle/admin/cli/upgrade.php --non-interactive
    ```
 
-6. Log in and check the site, plugins and uploaded files. Once you are satisfied, copy the data directory into the `moodledata` named volume or keep the bind mount.
+   Without this step Moodle 5.3 does not serve the site on the old database. It redirects to an Administration page that asks for the upgrade. The test records this as part of the expected upgrade path.
+6. Log in as the administrator and as a second user. Check the course, the enrolment and the uploaded files. Once you are satisfied, copy the data directory into the `moodledata` named volume or keep the bind mount.
+
+### Plugins
+
+Moodle 5.1 moved most of the code, including all plugins, into `public/`. Plugins that were installed in the old 4.4 code tree stay in their old place after the code is replaced and are not loaded until they are moved. Move each plugin from its old path to the same path below `public/`, for example:
+
+| Old path (Moodle 4.4) | New path (Moodle 5.3) |
+|-----------------------|-----------------------|
+| `moodle/mod/PLUGIN` | `moodle/public/mod/PLUGIN` |
+| `moodle/blocks/PLUGIN` | `moodle/public/blocks/PLUGIN` |
+| `moodle/theme/PLUGIN` | `moodle/public/theme/PLUGIN` |
+| `moodle/local/PLUGIN` | `moodle/public/local/PLUGIN` |
+| `moodle/auth/PLUGIN` | `moodle/public/auth/PLUGIN` |
+| `moodle/enrol/PLUGIN` | `moodle/public/enrol/PLUGIN` |
+
+Check that each plugin supports Moodle 5.3 before you move it. See the [Moodle 5.1 code restructure](https://moodledev.io/docs/5.1/guides/restructure) and the [Moodle 5.3 plugin types](https://moodledev.io/docs/5.3/apis/plugintypes) for the full paths.
+
+### What the test did not cover
+
+- MySQL 8.4: only MariaDB was tested, first 10.11 and then 11.4.
+- Third-party plugins, themes and custom authentication or enrolment plugins: the test uses a clean Moodle with core plugins only.
+- Large sites and long-running upgrades: the test uses a small database and a small data directory.
+- Non-Docker installations and in-place database server upgrades.
+
+## Using the released image
+
+The release workflow publishes the image as `ghlix/moodle-dockerized:v5.3` (and updates `latest`). To use it with the Compose file instead of building, pull the tag and start Compose without building:
+
+```bash
+MOODLE_IMAGE=ghlix/moodle-dockerized:v5.3 docker compose pull app
+MOODLE_IMAGE=ghlix/moodle-dockerized:v5.3 docker compose up -d --no-build
+```
+
+The `MOODLE_IMAGE` variable only changes which image Compose uses. The database service, the data volume and the configuration stay the same. If the tag has not been published yet, build the image with `docker compose up -d --build` as in the quick start.
 
 ## License
 
