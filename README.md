@@ -177,6 +177,17 @@ MOODLE_IMAGE=ghlix/moodle-dockerized:v5.3 docker compose up -d --no-build
 
 The `MOODLE_IMAGE` variable only changes which image Compose uses. The database service, the data volume and the configuration stay the same. If the tag has not been published yet, build the image with `docker compose up -d --build` as in the quick start.
 
+## Tests
+
+The text tests check the configuration files, the Dockerfile and the workflows:
+
+```bash
+composer install
+./vendor/bin/phpunit
+```
+
+`./tests/install-test.sh` runs the end-to-end install test and needs Docker.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
