@@ -11,6 +11,7 @@ IMAGE="localhost:${REGISTRY_PORT}/moodle-dockerized:ult13-pulled"
 cleanup() {
     status=$?
     docker rm -f "$REGISTRY_NAME" >/dev/null 2>&1 || true
+    docker rmi "$IMAGE" >/dev/null 2>&1 || true
     exit "$status"
 }
 trap cleanup EXIT

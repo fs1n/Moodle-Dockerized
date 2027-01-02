@@ -59,6 +59,7 @@ cleanup() {
     done
     docker network rm "$NETWORK" >/dev/null 2>&1 || true
     docker volume rm "$OLD_DB_VOLUME" "$NEW_DB_VOLUME" >/dev/null 2>&1 || true
+    docker rmi "$NEW_IMAGE" >/dev/null 2>&1 || true
     rm -rf "$WORKDIR"
     exit "$status"
 }
