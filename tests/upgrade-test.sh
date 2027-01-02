@@ -67,9 +67,9 @@ random_password() {
 
 wait_for_db() {
     local container="$1"
-    local tries="${2:-60}"
+    local tries="${2:-90}"
     for _ in $(seq 1 "$tries"); do
-        if docker exec "$container" mariadb-admin ping -u root -p"$ROOT_PASS" --silent >/dev/null 2>&1; then
+        if docker exec "$container" mariadb -u root -p"$ROOT_PASS" -e 'SELECT 1' >/dev/null 2>&1; then
             return 0
         fi
         sleep 2
