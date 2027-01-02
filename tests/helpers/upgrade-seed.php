@@ -23,6 +23,7 @@ switch ($command) {
         }
 
         $admin = core_user::get_user_by_username('admin', '*', null, MUST_EXIST);
+        $USER = $admin;
 
         $student = core_user::get_user_by_username($studentuser);
         if ($student) {
